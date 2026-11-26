@@ -9,37 +9,54 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="五十音">
-  <meta name="description" content="結合認知科學、真人感日語神經網路發音、漢字字源與大尺寸手機手寫辨識的五十音學習應用">
-  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="description" content="結合認知科學、真人感日語發音、漢字字源、大尺寸手寫辨識與每日練習通知的五十音學習應用">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=6.0">
+  <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png?v=6.0">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=6.0">
+  <link rel="manifest" href="manifest.webmanifest?v=6.0">
   <title>五十音 · 科學記憶</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+JP:wght@500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=5.0">
+  <link rel="stylesheet" href="css/style.css?v=6.0">
 </head>
 <body>
 
   <div class="ios-device-frame" id="appShell">
 
+    <!-- ==================== iOS Dynamic Notification Banner (In-App Wakeup) ==================== -->
+    <div class="ios-push-banner hidden" id="inAppPushBanner" role="alert">
+      <img src="icons/favicon-64.png" alt="" class="push-app-icon" width="38" height="38">
+      <div class="push-copy">
+        <strong id="inAppPushTitle">五十音 · 3 分鐘練習時間</strong>
+        <span id="inAppPushBody">現在花 3 分鐘複習，記憶最牢固！</span>
+      </div>
+      <button class="push-go-btn" id="btnInAppPushStart">開始</button>
+      <button class="push-close-btn" id="btnInAppPushClose" aria-label="關閉">✕</button>
+    </div>
+
     <!-- ==================== iOS Translucent Top Navigation Bar ==================== -->
     <header class="ios-navbar">
-      <div class="nav-status" id="saveStatusPill">
-        <svg class="status-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-        <span id="saveStatusText">自動記憶中</span>
+      <div class="nav-brand-left">
+        <div class="nav-streak" title="連續學習天數">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 3.6-1.5 5.9-3.1 7.6-1.8 1.9-2.9 3.6-2.9 6.1A6 6 0 0 0 12 21.7a6 6 0 0 0 6-6c0-3.3-1.8-5.7-3.4-7.4-.5 1.8-1.7 2.8-2.9 3.2.8-2.6.9-5.8.3-9.5z"/></svg>
+          <span id="headerStreak">0 天</span>
+        </div>
+        <div class="nav-status" id="saveStatusPill" title="所有進度即時自動記憶於本機">
+          <span class="save-dot"></span>
+          <span id="saveStatusText">已記憶</span>
+        </div>
       </div>
 
       <div class="nav-controls">
-        <div class="nav-streak" title="連續學習天數">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 3.6-1.5 5.9-3.1 7.6-1.8 1.9-2.9 3.6-2.9 6.1A6 6 0 0 0 12 21.7a6 6 0 0 0 6-6c0-3.3-1.8-5.7-3.4-7.4-.5 1.8-1.7 2.8-2.9 3.2.8-2.6.9-5.8.3-9.5z"/></svg>
-          <span id="headerStreak">0</span>
-        </div>
-        <button class="ios-pill-btn" id="btnSpeedToggle" title="切換標準語速與慢速分解發音">
-          <span id="speedToggleLabel">標準速</span>
+        <button class="ios-pill-btn bell-pill" id="btnOpenReminder" title="設定每日練習通知提醒">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          <span id="navReminderLabel">提醒</span>
         </button>
-        <button class="ios-pill-btn" id="btnFontToggle" title="切換黑體（介面招牌）與明體（書籍菜單）">
-          <span id="fontToggleLabel">黑體</span>
+        <button class="ios-pill-btn" id="btnOpenPrefs" title="字體、語速與測驗流暢度設定">
+          <span>Aa 設定</span>
         </button>
-        <button class="ios-circle-btn" id="btnThemeToggle" aria-label="切換外觀模式">
+        <button class="ios-circle-btn" id="btnThemeToggle" aria-label="切換深淺外觀">
           <svg id="iconMoon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg id="iconSun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
         </button>
@@ -47,7 +64,7 @@
     </header>
 
     <div class="ios-banner-warn hidden" id="storageAlert">
-      目前處於無痕視窗或儲存受限環境，關閉分頁後進度不會保留，建議改用一般瀏覽器視窗開啟。
+      目前處於無痕視窗或儲存受限環境，關閉分頁後進度不會保留，建議改用一般視窗開啟。
     </div>
 
     <!-- ==================== Scrollable Content Container ==================== -->
@@ -79,9 +96,9 @@
         <div class="ios-card hero-card">
           <div class="hero-header-flex">
             <div class="hero-copy">
-              <span class="ios-eyebrow">3 分鐘科學微課程</span>
+              <span class="ios-eyebrow" id="heroGoalStatus">今日目標 · 3 分鐘微課程</span>
               <h2 class="hero-title" id="heroLessonTitle">第 1 課 · あ行</h2>
-              <p class="hero-desc" id="heroLessonDesc">真人感發音 · 漢字字源 · 大畫布描摹</p>
+              <p class="hero-desc" id="heroLessonDesc">點下方假名可先試聽真人感發音</p>
             </div>
 
             <!-- Apple Fitness Style Activity Ring -->
@@ -110,6 +127,20 @@
               <div class="ios-track"><div class="ios-fill indigo" id="homeKataBar" style="width:0%"></div></div>
             </div>
           </div>
+        </div>
+
+        <!-- 每日練習提醒快捷引導卡（未開啟提醒時自動呈現，一鍵定時） -->
+        <div class="reminder-promo-card" id="homeReminderCard">
+          <div class="rem-promo-left">
+            <div class="sf-icon-badge blue">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+            </div>
+            <div class="rem-promo-text">
+              <strong id="homeReminderTitle">開啟每日 3 分鐘練習通知</strong>
+              <span id="homeReminderSub">自訂每天提醒時間，養成不間斷記憶習慣</span>
+            </div>
+          </div>
+          <button class="rem-promo-btn" id="btnHomeSetupReminder">設定</button>
         </div>
 
         <!-- Bento Quick Drills -->
@@ -147,11 +178,11 @@
         <div class="ios-grouped-list" id="lessonList"></div>
       </section>
 
-      <!-- ========== TAB 2：五十音 (Interactive Matrix) ========== -->
+      <!-- ========== TAB 2：五十音 (Interactive Soundboard Matrix) ========== -->
       <section class="ios-page" id="page-chart">
         <div class="large-title-row">
           <h1 class="ios-large-title">五十音</h1>
-          <span class="large-title-sub">點選字卡聽音與對照字源</span>
+          <span class="large-title-sub">點字聽音 · 點「連播」整行跟讀</span>
         </div>
 
         <div class="chart-toolbar">
@@ -176,7 +207,7 @@
           </div>
         </div>
 
-        <div class="gojuon-grid" id="gojuonGrid"></div>
+        <div class="gojuon-rows-container" id="gojuonGrid"></div>
       </section>
 
       <!-- ========== TAB 3：手寫 (Full-Width Mobile Calligraphy Studio) ========== -->
@@ -213,7 +244,6 @@
             </div>
           </div>
 
-          <!-- 滿版大面積書道畫布（防誤滑鎖定） -->
           <div class="canvas-well">
             <canvas id="dojoCanvas"></canvas>
           </div>
@@ -238,7 +268,7 @@
         </div>
       </section>
 
-      <!-- ========== TAB 4：進度 (Memory Health & Continuity Sync) ========== -->
+      <!-- ========== TAB 4：進度 (Memory Health, Reminder & Continuity Sync) ========== -->
       <section class="ios-page" id="page-stats">
         <div class="large-title-row">
           <h1 class="ios-large-title">進度</h1>
@@ -258,6 +288,16 @@
             <strong id="statReviewsTotal">0</strong>
             <span>累計練習</span>
           </div>
+        </div>
+
+        <div class="ios-card section-card">
+          <div class="card-head-flex">
+            <h3>每日練習通知</h3>
+            <button class="ios-text-btn" id="btnStatsConfigReminder">變更時間</button>
+          </div>
+          <p class="sync-explain" id="statsReminderSummary" style="margin-bottom: 0;">
+            尚未開啟每日提醒。設定固定練習時段可大幅提升長期記憶留存率。
+          </p>
         </div>
 
         <div class="ios-card section-card">
@@ -282,8 +322,8 @@
             <span class="status-pill-green">運作中</span>
           </div>
           <p class="sync-explain">
-            你在同一台手機或電腦瀏覽器上的每一次作答、描寫、甚至練習到一半重新整理網頁，進度都會<strong>即時自動記住，絕不會重來</strong>。<br>
-            若想把電腦上的進度傳到手機繼續學，只要複製下方「同步碼」貼到手機即可一秒接力：
+            你在同一台手機或電腦瀏覽器上的每一次作答、描寫、甚至練習到一半重整網頁，進度都會<strong>即時自動記住</strong>。<br>
+            若想在電腦與手機間同步進度，複製下方「同步碼」貼上即可一秒接力：
           </p>
 
           <div class="sync-btn-grid">
@@ -329,83 +369,84 @@
     <!-- ==================== Full-Screen iOS Study Sheet ==================== -->
     <div class="ios-modal-sheet hidden" id="sessionOverlay">
       <div class="sheet-topbar">
-        <button class="ios-text-btn muted" id="btnSessionClose">完成</button>
+        <button class="ios-text-btn muted" id="btnSessionClose">暫停返回</button>
         <div class="sheet-progress-track">
           <div class="sheet-progress-fill" id="sessionProgressBar" style="width:0%"></div>
         </div>
         <span class="sheet-step-num" id="sessionStepLabel">1 / 5</span>
       </div>
 
-      <!-- STEP 1: Learn, Split Audio & Full-Width Finger Trace -->
-      <div class="sheet-scroll hidden" id="sessionLearnBody">
-        <div class="sheet-subbar">
-          <span class="ios-eyebrow">字源記憶與手指描摹</span>
-          <button class="ios-text-btn" id="btnSkipToQuiz">跳至測驗</button>
+      <!-- STEP 1: Zero-Scroll Ergonomic Learn & Finger Trace -->
+      <div class="sheet-flex-view hidden" id="sessionLearnBody">
+        <div class="sheet-scroll-inner" id="learnScrollInner">
+          <div class="sheet-subbar">
+            <span class="ios-eyebrow">字源記憶與手指描摹</span>
+            <button class="ios-text-btn" id="btnSkipToQuiz">熟悉了，直接測驗 →</button>
+          </div>
+
+          <div class="ios-callout hidden" id="lessonTipBanner"></div>
+
+          <div class="ios-card encode-card">
+            <div class="specimen-split">
+              <button class="specimen-primary" id="btnEncodeKanaOnly" title="點選單獨聽假名發音">
+                <span class="tap-audio-hint">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                  點聽單音
+                </span>
+                <span class="specimen-kana" id="encodeKana" lang="ja">あ</span>
+                <span class="specimen-romaji" id="encodeRomaji">a</span>
+              </button>
+              <div class="specimen-origin" id="encodeEtymBox">
+                <span class="origin-label">漢字草書來源</span>
+                <span class="origin-kanji" id="encodeKanji" lang="ja">安</span>
+                <span class="origin-pair" id="encodePairTag">片假名 ア</span>
+              </div>
+            </div>
+
+            <div class="audio-split-bar" id="encodeAudioContainer">
+              <button class="ios-audio-main" id="btnEncodeWordOnly" title="點選單獨聽這個單字">
+                <div class="audio-icon-circle">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                </div>
+                <div class="audio-word-body" id="encodeWordDisplay"></div>
+              </button>
+              <button class="audio-seq-btn" id="btnEncodeSpeak" title="先念假名、自然停頓後再念單字">
+                連讀
+              </button>
+            </div>
+
+            <div class="ios-spec-list" id="encodeCues"></div>
+
+            <div class="inline-trace-block">
+              <div class="inline-trace-header">
+                <div class="trace-title-col">
+                  <strong>直接用手指描寫</strong>
+                  <span id="learnTraceStrokes">0 / 3 畫</span>
+                </div>
+                <div class="inline-trace-btns">
+                  <button class="trace-tool-pill" id="btnLearnTraceUndo">復原</button>
+                  <button class="trace-tool-pill" id="btnLearnTraceClear">清除</button>
+                  <button class="trace-tool-pill primary" id="btnLearnTraceCheck">檢查</button>
+                </div>
+              </div>
+
+              <div class="inline-pad-box">
+                <canvas id="learnTraceCanvas"></canvas>
+              </div>
+
+              <div class="learn-trace-feedback hidden" id="learnTraceVerdict"></div>
+            </div>
+          </div>
         </div>
 
-        <div class="ios-callout hidden" id="lessonTipBanner"></div>
-
-        <div class="ios-card encode-card">
-          <div class="specimen-split">
-            <button class="specimen-primary" id="btnEncodeKanaOnly" title="點選單獨聽假名發音">
-              <span class="tap-audio-hint">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                單音
-              </span>
-              <span class="specimen-kana" id="encodeKana" lang="ja">あ</span>
-              <span class="specimen-romaji" id="encodeRomaji">a</span>
-            </button>
-            <div class="specimen-origin" id="encodeEtymBox">
-              <span class="origin-label">漢字草書來源</span>
-              <span class="origin-kanji" id="encodeKanji" lang="ja">安</span>
-              <span class="origin-pair" id="encodePairTag">片假名 ア</span>
-            </div>
-          </div>
-
-          <!-- 分段清晰發音列：可單獨點聽單字，也可點右側「連讀」聽「假名 ⋯ 停頓 ⋯ 單字」 -->
-          <div class="audio-split-bar" id="encodeAudioContainer">
-            <button class="ios-audio-main" id="btnEncodeWordOnly" title="點選單獨聽這個單字">
-              <div class="audio-icon-circle">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-              </div>
-              <div class="audio-word-body" id="encodeWordDisplay"></div>
-            </button>
-            <button class="audio-seq-btn" id="btnEncodeSpeak" title="先念假名、自然停頓後再念單字">
-              連讀
-            </button>
-          </div>
-
-          <div class="ios-spec-list" id="encodeCues"></div>
-
-          <!-- 滿版大尺寸手指描摹區（面積擴大 3.5 倍，手機單手好寫不誤滑） -->
-          <div class="inline-trace-block">
-            <div class="inline-trace-header">
-              <div class="trace-title-col">
-                <strong>手指描摹練習</strong>
-                <span id="learnTraceStrokes">0 / 3 畫</span>
-              </div>
-              <div class="inline-trace-btns">
-                <button class="trace-tool-pill" id="btnLearnTraceUndo">復原</button>
-                <button class="trace-tool-pill" id="btnLearnTraceClear">清除</button>
-                <button class="trace-tool-pill primary" id="btnLearnTraceCheck">檢查</button>
-              </div>
-            </div>
-
-            <div class="inline-pad-box">
-              <canvas id="learnTraceCanvas"></canvas>
-            </div>
-
-            <div class="learn-trace-feedback hidden" id="learnTraceVerdict"></div>
-          </div>
-        </div>
-
-        <div class="sheet-bottom-actions">
-          <button class="ios-btn-secondary" id="btnLearnPrev">上一個</button>
-          <button class="ios-btn-primary flex-1" id="btnLearnNext">下一個</button>
+        <!-- 固定在底部的拇指導覽列（免捲動永遠按得到） -->
+        <div class="sheet-sticky-footer">
+          <button class="ios-btn-secondary" id="btnLearnPrev">← 上一個</button>
+          <button class="ios-btn-primary flex-1" id="btnLearnNext">下一個 →</button>
         </div>
       </div>
 
-      <!-- STEP 2: Active Recall Quiz -->
+      <!-- STEP 2: Silky-Smooth Active Recall Quiz -->
       <div class="sheet-scroll hidden" id="sessionQuizBody">
         <div class="sheet-subbar">
           <span class="ios-eyebrow" id="quizTypeBadge">主動提取測驗</span>
@@ -416,16 +457,22 @@
 
         <div class="quiz-grid" id="quizChoicesGrid"></div>
 
-        <button class="ios-text-btn center-self" id="btnQuizHint">顯示字源提示</button>
+        <button class="ios-text-btn center-self" id="btnQuizHint">想不起來？點看字源提示</button>
         <div class="ios-callout hidden" id="quizHintBox"></div>
 
+        <!-- 答對時的輕快不中斷回饋橫幅（自動滑入下一題） -->
+        <div class="quiz-quick-ok hidden" id="quizQuickOkBar">
+          <span id="quizQuickOkText">✓ 正確！即將進入下一題…</span>
+        </div>
+
+        <!-- 答錯（或手動模式）時的深度辨析抽屜 -->
         <div class="quiz-drawer hidden" id="quizFeedbackDrawer">
           <div class="drawer-head">
             <strong id="fbTitle">答對了</strong>
             <button class="ios-text-btn" id="btnFbSpeak">再聽一次</button>
           </div>
           <div class="drawer-body" id="fbDetail"></div>
-          <button class="ios-btn-primary" id="btnQuizContinue">繼續</button>
+          <button class="ios-btn-primary" id="btnQuizContinue">記住了，繼續</button>
         </div>
       </div>
 
@@ -468,6 +515,109 @@
       </div>
     </div>
 
+    <!-- ==================== Daily Practice Notification Sheet ==================== -->
+    <div class="ios-backdrop hidden" id="reminderSheetBackdrop">
+      <div class="ios-bottom-sheet" role="dialog" aria-modal="true">
+        <div class="ios-grabber"></div>
+        <button class="ios-circle-btn sheet-x" id="btnReminderClose" aria-label="關閉">✕</button>
+
+        <div class="sheet-header-block">
+          <span class="ios-eyebrow">養成每天 3 分鐘無痛習慣</span>
+          <h3 class="sheet-title">每日練習通知提醒</h3>
+          <p class="sheet-desc">選擇你每天最放鬆的時段，時間一到自動跳出練習提醒，點擊通知直接進入今日微課程。</p>
+        </div>
+
+        <div class="preset-times-row" id="reminderPresets">
+          <button class="preset-chip" data-time="08:30">08:30 通勤</button>
+          <button class="preset-chip" data-time="12:30">12:30 午休</button>
+          <button class="preset-chip active" data-time="21:00">21:00 黃金時段</button>
+          <button class="preset-chip" data-time="22:30">22:30 睡前</button>
+        </div>
+
+        <div class="time-picker-card">
+          <label for="reminderTimeInput">自訂提醒時間</label>
+          <input type="time" id="reminderTimeInput" value="21:00" class="ios-time-input">
+        </div>
+
+        <div class="reminder-status-note" id="reminderPermissionStatus"></div>
+
+        <div class="reminder-main-actions">
+          <button class="ios-btn-primary" id="btnSaveReminder">開啟每日推播通知</button>
+          <div class="reminder-sub-btns">
+            <button class="ios-btn-secondary flex-1" id="btnTestReminder">發送測試通知</button>
+            <button class="ios-btn-secondary hidden" id="btnDisableReminder">關閉提醒</button>
+          </div>
+        </div>
+
+        <div class="calendar-alarm-box">
+          <div class="cal-box-title">📱 手機鎖屏必響雙保險（強烈推薦）</div>
+          <p class="cal-box-desc">
+            手機瀏覽器關閉分頁後可能被系統省電攔截。一鍵加入手機內建行事曆鬧鐘，<strong>就算關掉網頁或鎖屏也 100% 每天準時響鈴跳通知</strong>，點通知網址直接開始練習：
+          </p>
+          <div class="cal-btn-duo">
+            <button class="cal-action-btn" id="btnAddAppleICS">加入 iPhone / 手機鬧鐘 (.ics)</button>
+            <button class="cal-action-btn" id="btnAddGoogleCal">加入 Google 日曆提醒</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== Display & Smoothness Preferences Sheet ==================== -->
+    <div class="ios-backdrop hidden" id="prefsSheetBackdrop">
+      <div class="ios-bottom-sheet" role="dialog" aria-modal="true">
+        <div class="ios-grabber"></div>
+        <button class="ios-circle-btn sheet-x" id="btnPrefsClose" aria-label="關閉">✕</button>
+
+        <div class="sheet-header-block">
+          <span class="ios-eyebrow">個人化體驗</span>
+          <h3 class="sheet-title">顯示、語速與流暢度</h3>
+        </div>
+
+        <div class="pref-group">
+          <div class="pref-label-row">
+            <strong>日文假名字體</strong>
+            <span>建議切換對照招牌與菜單字形</span>
+          </div>
+          <div class="ios-segmented" id="prefFontSeg">
+            <button class="seg-opt active" data-val="gothic">黑體（手機／招牌）</button>
+            <button class="seg-opt" data-val="mincho">明體（書籍／菜單）</button>
+          </div>
+        </div>
+
+        <div class="pref-group">
+          <div class="pref-label-row">
+            <strong>真人語音速度</strong>
+            <span>慢速模式會拉長單音與單字間的停頓</span>
+          </div>
+          <div class="ios-segmented" id="prefSpeedSeg">
+            <button class="seg-opt active" data-val="normal">標準自然語速</button>
+            <button class="seg-opt" data-val="slow">慢速分解 (0.8x)</button>
+          </div>
+        </div>
+
+        <div class="pref-group">
+          <div class="pref-label-row">
+            <strong>測驗答對節奏</strong>
+            <span>答錯時無論何種設定都會自動暫停解析</span>
+          </div>
+          <div class="ios-segmented" id="prefAutoNextSeg">
+            <button class="seg-opt active" data-val="on">答對自動下一題（順暢）</button>
+            <button class="seg-opt" data-val="off">每題手動點繼續</button>
+          </div>
+        </div>
+
+        <div class="pref-group">
+          <div class="pref-label-row">
+            <strong>作答音效與震動回饋</strong>
+          </div>
+          <div class="ios-segmented" id="prefSoundSeg">
+            <button class="seg-opt active" data-val="on">開啟音效</button>
+            <button class="seg-opt" data-val="off">靜音</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== Paste Sync Code Modal ==================== -->
     <div class="ios-backdrop hidden" id="syncModalBackdrop">
       <div class="ios-dialog" role="dialog" aria-modal="true">
@@ -486,9 +636,9 @@
 
   </div>
 
-  <script src="js/data.js?v=5.0"></script>
-  <script src="js/engine.js?v=5.0"></script>
-  <script src="js/handwriting.js?v=5.0"></script>
-  <script src="js/app.js?v=5.0"></script>
+  <script src="js/data.js?v=6.0"></script>
+  <script src="js/engine.js?v=6.0"></script>
+  <script src="js/handwriting.js?v=6.0"></script>
+  <script src="js/app.js?v=6.0"></script>
 </body>
 </html>

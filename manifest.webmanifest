@@ -1,10 +1,51 @@
 {
   "name": "五十音 · 科學記憶",
   "short_name": "五十音",
-  "description": "結合認知科學、漢字字源、聽覺詞彙錨點與離線手寫辨識的日語五十音學習應用",
+  "description": "結合認知科學、真人感日語神經網路發音、漢字字源、大畫布手寫與每日練習提醒的五十音學習應用",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#F2F2F7",
   "theme_color": "#F2F2F7",
-  "lang": "zh-Hant"
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "開始今日 3 分鐘練習",
+      "short_name": "今日練習",
+      "url": "./?action=daily",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "智慧弱點複習",
+      "short_name": "弱點複習",
+      "url": "./?action=review",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "大畫布手寫練習",
+      "short_name": "手寫練習",
+      "url": "./?action=write",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
 }

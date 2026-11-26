@@ -1,9 +1,8 @@
 /**
- * engine.js — 記憶科學、自然真人感語音與永續儲存引擎 (v5.0 Apple HIG Edition)
- * - 真人感日語神經網路語音 MP3 播放器（支援「假名 ⋯ 自然呼吸停頓 ⋯ 單字」分段發音與語速切換）
- * - 即時本機自動儲存 (localStorage) ＋ 斷點續學快照 (Apple Continuity)
- * - 跨裝置短同步碼 (KANA4-...) ＋ JSON 備份雙重保障
- * - 艾賓浩斯 6 階記憶排程 ＋ 易混淆雙胞胎智慧干擾項生成
+ * engine.js — 記憶科學、真人感語音、每日練習通知與永續儲存引擎 (v6.0 Apple HIG Edition)
+ * - 真人感日語神經網路語音 MP3 播放器（單音／單字／分段停頓連讀／整行連播）
+ * - 三重每日練習通知系統（Web Notifications + Service Worker 推播 + 手機系統 .ics / Google 日曆每日鬧鐘 + App Badge）
+ * - 即時本機自動儲存 (localStorage) ＋ Apple Continuity 斷點續學 ＋ KANA4 跨裝置同步碼
  */
 (function () {
   'use strict';
@@ -28,7 +27,7 @@
 
   function defaultState() {
     return {
-      version: 5,
+      version: 6,
       cards: {},       // { [item.id]: { level, due, seen, ok, fail, last } }
       doneLessons: [], // ['hb0', ...]
       streak: 0,
@@ -37,12 +36,16 @@
       todayCount: 0,
       dailyGoal: 15,
       lastSavedAt: 0,
+      lastNotifiedDate: '',
       settings: {
         autoSpeak: true,
         soundFx: true,
+        autoAdvanceQuiz: true,
         speechSpeed: 'normal', // 'normal' | 'slow'
         fontStyle: 'gothic',   // 'gothic' | 'mincho'
-        theme: 'light'         // 'light' | 'dark'
+        theme: 'light',        // 'light' | 'dark'
+        reminderEnabled: false,
+        reminderTime: '21:00'
       }
     };
   }
@@ -51,6 +54,9 @@
   let state = defaultState();
   let saveListeners = [];
   let speechStageListeners = [];
+  let reminderListeners = [];
+  let reminderIntervalId = null;
+  let reminderExactTimeoutId = null;
 
   function checkStorage() {
     try {
@@ -152,6 +158,9 @@
       }
       save(true);
     }
+
+    syncAppBadge();
+    startReminderScheduler();
   }
 
   function save(silent) {
@@ -159,6 +168,7 @@
     try {
       state.lastSavedAt = Date.now();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      syncAppBadge();
       if (!silent) {
         saveListeners.forEach(fn => { try { fn(state.lastSavedAt); } catch (_) {} });
       }
@@ -175,10 +185,299 @@
     speechStageListeners.push(fn);
   }
 
+  function onReminderDue(fn) {
+    reminderListeners.push(fn);
+  }
+
   function emitSpeechStage(stage, item) {
     speechStageListeners.forEach(fn => {
       try { fn(stage, item || null); } catch (_) {}
     });
+  }
+
+  // ==================== 桌面圖示紅點徽章 (PWA App Badging API) ====================
+  function syncAppBadge() {
+    if (typeof navigator === 'undefined' || !('setAppBadge' in navigator)) return;
+    try {
+      const now = Date.now();
+      let due = 0;
+      Object.entries(state.cards).forEach(([id, c]) => {
+        if (window.KanaDB && window.KanaDB.BY_ID[id] && c.due <= now) due++;
+      });
+      const goalRemaining = Math.max(0, (state.dailyGoal || 15) - (state.todayCount || 0));
+      if (state.settings.reminderEnabled && (due > 0 || goalRemaining > 0)) {
+        const badgeCount = due > 0 ? due : 1;
+        navigator.setAppBadge(badgeCount).catch(() => {});
+      } else {
+        navigator.clearAppBadge().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  // ==================== 每日練習通知引擎 (Web Push + SW + .ics + Google Calendar) ====================
+  function getNotificationSupport() {
+    const hasWeb = typeof window !== 'undefined' && 'Notification' in window;
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || (typeof navigator !== 'undefined' && navigator.standalone === true);
+    return {
+      webNotification: hasWeb,
+      permission: hasWeb ? Notification.permission : 'unsupported',
+      isIOS,
+      isStandalone
+    };
+  }
+
+  function buildReminderPayload(isTest) {
+    const stats = getOverviewStats();
+    const nextLesson = getNextRecommendedLesson();
+    if (isTest) {
+      return {
+        title: '五十音 · 每日提醒設定成功',
+        body: `每天 ${state.settings.reminderTime} 將提醒你花 3 分鐘練習（目前進度：${nextLesson.title}）`,
+        tag: 'kana-reminder-test'
+      };
+    }
+    if (stats.dueCount > 0) {
+      return {
+        title: '五十音 · 3 分鐘黃金複習時間',
+        body: `有 ${stats.dueCount} 個假名到達最佳記憶點，現在花 2 分鐘複習記憶最牢固！`,
+        tag: 'kana-daily-' + todayStr()
+      };
+    }
+    const rem = Math.max(1, stats.dailyGoal - stats.todayCount);
+    return {
+      title: '五十音 · 今日 3 分鐘微課程',
+      body: `還差 ${rem} 題完成今日目標，繼續推進「${nextLesson.title}」維持記憶手感！`,
+      tag: 'kana-daily-' + todayStr()
+    };
+  }
+
+  async function sendPracticeNotification(opts = {}) {
+    const isTest = !!opts.isTest;
+    const payload = buildReminderPayload(isTest);
+    let shownNative = false;
+
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg && typeof reg.showNotification === 'function') {
+            await reg.showNotification(payload.title, {
+              body: payload.body,
+              icon: 'icons/icon-192.png',
+              badge: 'icons/favicon-64.png',
+              tag: payload.tag,
+              renotify: true,
+              vibrate: [120, 60, 120],
+              data: { url: './?action=daily' }
+            });
+            shownNative = true;
+          }
+        }
+        if (!shownNative) {
+          const n = new Notification(payload.title, {
+            body: payload.body,
+            icon: 'icons/icon-192.png',
+            tag: payload.tag
+          });
+          n.onclick = () => {
+            try { window.focus(); } catch (_) {}
+            n.close();
+            reminderListeners.forEach(fn => { try { fn({ ...payload, clicked: true }); } catch (_) {} });
+          };
+          shownNative = true;
+        }
+      } catch (_) {}
+    }
+
+    if (!isTest) {
+      reminderListeners.forEach(fn => {
+        try { fn({ ...payload, shownNative }); } catch (_) {}
+      });
+    }
+
+    return { shownNative, ...payload };
+  }
+
+  function parseTimeHM(timeStr) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr || '21:00').trim());
+    if (!m) return { h: 21, min: 0 };
+    return {
+      h: Math.min(23, Math.max(0, parseInt(m[1], 10))),
+      min: Math.min(59, Math.max(0, parseInt(m[2], 10)))
+    };
+  }
+
+  function scheduleNextExactTick() {
+    if (reminderExactTimeoutId) {
+      clearTimeout(reminderExactTimeoutId);
+      reminderExactTimeoutId = null;
+    }
+    if (!state.settings.reminderEnabled || typeof window === 'undefined') return;
+
+    const { h, min } = parseTimeHM(state.settings.reminderTime);
+    const now = new Date();
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 2, 0);
+    if (target.getTime() <= now.getTime()) {
+      target.setDate(target.getDate() + 1);
+    }
+    const waitMs = Math.min(24 * HOUR, Math.max(1000, target.getTime() - now.getTime()));
+    reminderExactTimeoutId = setTimeout(() => {
+      checkDailyReminderTick();
+      scheduleNextExactTick();
+    }, waitMs);
+  }
+
+  function checkDailyReminderTick() {
+    if (!state.settings.reminderEnabled) return;
+    const t = todayStr();
+    if (state.todayDate !== t) {
+      state.todayDate = t;
+      state.todayCount = 0;
+    }
+    if (state.lastNotifiedDate === t) return;
+    if (state.todayCount >= state.dailyGoal) return;
+
+    const { h, min } = parseTimeHM(state.settings.reminderTime);
+    const now = new Date();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const targetMinutes = h * 60 + min;
+
+    if (nowMinutes >= targetMinutes) {
+      state.lastNotifiedDate = t;
+      save(true);
+      sendPracticeNotification({ isTest: false });
+    }
+  }
+
+  function startReminderScheduler() {
+    if (typeof window === 'undefined') return;
+    if (reminderIntervalId) clearInterval(reminderIntervalId);
+    scheduleNextExactTick();
+
+    if (state.settings.reminderEnabled) {
+      setTimeout(checkDailyReminderTick, 1200);
+      reminderIntervalId = setInterval(checkDailyReminderTick, 30 * 1000);
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        checkDailyReminderTick();
+        syncAppBadge();
+      }
+    });
+  }
+
+  async function requestAndEnableReminder(timeStr) {
+    if (timeStr) state.settings.reminderTime = timeStr;
+    state.settings.reminderEnabled = true;
+
+    let permission = 'unsupported';
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        permission = Notification.permission;
+        if (permission === 'default') {
+          permission = await Notification.requestPermission();
+        }
+      } catch (_) {}
+    }
+
+    // 若設定的時間在今天還沒到，允許今天稍後準時觸發
+    const { h, min } = parseTimeHM(state.settings.reminderTime);
+    const now = new Date();
+    if (now.getHours() * 60 + now.getMinutes() < h * 60 + min && state.lastNotifiedDate === todayStr()) {
+      state.lastNotifiedDate = '';
+    }
+
+    save(false);
+    startReminderScheduler();
+    return { permission, time: state.settings.reminderTime };
+  }
+
+  function disableReminder() {
+    state.settings.reminderEnabled = false;
+    if (reminderIntervalId) { clearInterval(reminderIntervalId); reminderIntervalId = null; }
+    if (reminderExactTimeoutId) { clearTimeout(reminderExactTimeoutId); reminderExactTimeoutId = null; }
+    save(false);
+  }
+
+  function buildICSContent(timeStr, appUrl) {
+    const { h, min } = parseTimeHM(timeStr);
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0);
+    if (start.getTime() <= now.getTime()) {
+      start.setDate(start.getDate() + 1);
+    }
+    const pad2 = n => String(n).padStart(2, '0');
+    const fmtLocal = d =>
+      `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
+    const fmtUTC = d =>
+      `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`;
+
+    const end = new Date(start.getTime() + 5 * MIN);
+    const cleanUrl = appUrl || 'https://ellencheng503.github.io/kana-keiko/?action=daily';
+
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//KanaKeiko//Daily Practice Reminder//ZH',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:kana-keiko-daily-${h}${pad2(min)}@ellencheng503.github.io`,
+      `DTSTAMP:${fmtUTC(now)}`,
+      `DTSTART:${fmtLocal(start)}`,
+      `DTEND:${fmtLocal(end)}`,
+      'RRULE:FREQ=DAILY',
+      'SUMMARY:🇯🇵 五十音 · 每日 3 分鐘科學練習',
+      `DESCRIPTION:點開連結立即開始今日 3 分鐘五十音微課程與複習：\\n${cleanUrl}`,
+      `URL:${cleanUrl}`,
+      'BEGIN:VALARM',
+      'TRIGGER:-PT0M',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:五十音 · 今日 3 分鐘練習時間到囉！',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+  }
+
+  function downloadCalendarReminderICS(timeStr, appUrl) {
+    const ics = buildICSContent(timeStr || state.settings.reminderTime, appUrl);
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'kana-daily-reminder.ics';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function getGoogleCalendarReminderUrl(timeStr, appUrl) {
+    const { h, min } = parseTimeHM(timeStr || state.settings.reminderTime);
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0);
+    if (start.getTime() <= now.getTime()) start.setDate(start.getDate() + 1);
+    const end = new Date(start.getTime() + 5 * MIN);
+    const pad2 = n => String(n).padStart(2, '0');
+    const fmtUTC = d =>
+      `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}00Z`;
+
+    const cleanUrl = appUrl || 'https://ellencheng503.github.io/kana-keiko/?action=daily';
+    const params = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: '🇯🇵 五十音 · 每日 3 分鐘科學練習',
+      dates: `${fmtUTC(start)}/${fmtUTC(end)}`,
+      details: `點開連結開始今日 3 分鐘五十音微課程與艾賓浩斯複習：\n${cleanUrl}`,
+      recur: 'RRULE:FREQ=DAILY'
+    });
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
   }
 
   // ==================== 斷點續學快照 (Apple Continuity) ====================
@@ -464,7 +763,7 @@
     return shuffle(out);
   }
 
-  // ==================== 真人感神經網路日語語音引擎 (Studio Neural MP3 + 自然停頓) ====================
+  // ==================== 真人感神經網路日語語音引擎 (Studio Neural MP3 + 自然停頓 + 整行連播) ====================
   const AUDIO_CACHE = new Map();
   let currentSpeechToken = 0;
   let activeAudioEl = null;
@@ -472,11 +771,10 @@
   let jpVoice = null;
 
   function initVoices() {
-    if (!('speechSynthesis' in window)) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const scan = () => {
       const voices = window.speechSynthesis.getVoices() || [];
       const jaVoices = voices.filter(v => /^ja([-_]|$)/i.test(v.lang));
-      // 優先挑選神經網路／高音質日文語音，避開老舊機械音 Haruka Desktop
       jpVoice =
         jaVoices.find(v => /natural|online|neural/i.test(v.name)) ||
         jaVoices.find(v => /google|kyoko|o-ren|siri|hattori/i.test(v.name)) ||
@@ -497,7 +795,6 @@
   }
 
   function getInterWordPauseMs() {
-    // 單音結束後額外留白，搭配音檔本身尾韻約 0.95 秒～1.25 秒的清晰老師停頓感
     return state.settings.speechSpeed === 'slow' ? 1050 : 750;
   }
 
@@ -516,7 +813,7 @@
       } catch (_) {}
       activeAudioEl = null;
     }
-    if ('speechSynthesis' in window) {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
     emitSpeechStage(null, null);
@@ -528,7 +825,7 @@
     const a = new Audio();
     a.preload = 'auto';
     a.src = url;
-    if (AUDIO_CACHE.size > 80) {
+    if (AUDIO_CACHE.size > 90) {
       const firstKey = AUDIO_CACHE.keys().next().value;
       AUDIO_CACHE.delete(firstKey);
     }
@@ -552,7 +849,7 @@
         return;
       }
       try {
-        let audio = preloadAudioUrl(url);
+        const audio = preloadAudioUrl(url);
         if (!audio) {
           resolve(false);
           return;
@@ -591,7 +888,7 @@
 
   function fallbackBrowserSpeakOne(text, token) {
     return new Promise((resolve) => {
-      if (!('speechSynthesis' in window) || !text || token !== currentSpeechToken) {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text || token !== currentSpeechToken) {
         resolve(false);
         return;
       }
@@ -677,7 +974,6 @@
       return;
     }
 
-    // 明確自然呼吸停頓：先讓耳朵消化單音「あ」，再溫和念出單字「あめ」
     emitSpeechStage('pause', item);
     const alive = await waitPause(getInterWordPauseMs(), token);
     if (!alive || token !== currentSpeechToken) return;
@@ -690,10 +986,37 @@
     if (token === currentSpeechToken) emitSpeechStage(null, null);
   }
 
+  async function speakSequence(items, onStep) {
+    if (!Array.isArray(items) || !items.length) return;
+    stopSpeech();
+    const token = currentSpeechToken;
+    preloadLessonAudio(items);
+
+    for (let i = 0; i < items.length; i++) {
+      if (token !== currentSpeechToken) break;
+      const it = items[i];
+      if (onStep) { try { onStep(it, i); } catch (_) {} }
+      emitSpeechStage('kana', it);
+      const ok = await playMp3Once(it.kanaAudio, token);
+      if (!ok && token === currentSpeechToken) {
+        await fallbackBrowserSpeakOne(it.kana, token);
+      }
+      if (token !== currentSpeechToken) break;
+      if (i < items.length - 1) {
+        const cont = await waitPause(state.settings.speechSpeed === 'slow' ? 420 : 260, token);
+        if (!cont) break;
+      }
+    }
+    if (token === currentSpeechToken) {
+      if (onStep) { try { onStep(null, -1); } catch (_) {} }
+      emitSpeechStage(null, null);
+    }
+  }
+
   // ==================== Apple 溫潤聲學回饋 ====================
   let audioCtx = null;
   function playTone(type) {
-    if (!state.settings.soundFx) return;
+    if (!state.settings.soundFx || typeof window === 'undefined') return;
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
@@ -837,13 +1160,25 @@
     save,
     onSave,
     onSpeechStage,
+    onReminderDue,
     saveContinuitySession,
     getContinuitySession,
     clearContinuitySession,
     isStorageWorking: () => storageAvailable,
     getState: () => state,
     getSettings: () => state.settings,
-    updateSetting: (k, v) => { state.settings[k] = v; save(true); },
+    updateSetting: (k, v) => {
+      state.settings[k] = v;
+      save(true);
+      if (k === 'reminderEnabled' || k === 'reminderTime') startReminderScheduler();
+    },
+    getNotificationSupport,
+    requestAndEnableReminder,
+    disableReminder,
+    sendPracticeNotification,
+    buildICSContent,
+    downloadCalendarReminderICS,
+    getGoogleCalendarReminderUrl,
     markIntroduced,
     recordAnswer,
     markLessonComplete,
@@ -860,6 +1195,7 @@
     speakKanaOnly,
     speakWordOnly,
     speakItem,
+    speakSequence,
     playTone,
     generateSyncCode,
     restoreFromSyncCode,
