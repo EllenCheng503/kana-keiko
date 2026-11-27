@@ -1,15 +1,17 @@
 /**
- * app.js — 五十音 · 科學記憶 主控制器 (v6.0 Apple HIG Edition)
- * 核心亮點：
- * 1. 極致流暢互動：測驗答對自動滑入下一題（答錯才停下解析）、固定底部拇指導覽列、鍵盤快捷鍵與左右滑動支援
- * 2. 每日練習通知中心：瀏覽器／桌面原生推播通知 ＋ 一鍵加入 iPhone (.ics) / Google 日曆鎖屏必響鬧鐘 ＋ 動態島橫幅
- * 3. 互動式五十音發音板：支援「整行連播」逐格亮燈跟讀 ＋ Aa 個人化顯示與語速偏好面板
+ * app.js — 五十音 · 圖像諧音科學記憶 主控制器 (v7.0)
+ * 完整實踐「王可樂圖像諧音一週學習安排」×「NativeCamp 四大練習法」×「雙重編碼認知心理學」：
+ * 1. 彩色圖像諧音插畫卡 (Pictographs) ＋ 假名字形重疊透視 ＋ 漢字草書/偏旁字源
+ * 2. 成套手口並用書寫法：① 描寫邊寫邊唸 → ② 遮住底字默寫 → ③ 筆跡結構核對
+ * 3. 隨機無羅馬字翻面閃卡 (Flashcard Deck)：破除「只會照 あいうえお 順序背」與「依賴羅馬字」兩大盲點
+ * 4. 單字與日本菜單反記憶實戰：不看羅馬字直接拼讀真實日文單字與餐廳菜單
+ * 5. 每日練習推播通知 ＋ 手機系統行事曆 (.ics / Google Calendar) 鎖屏必響雙保險
  */
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const RING_CIRCUMFERENCE = 144.51; // 2 * Math.PI * 23
+  const RING_CIRCUMFERENCE = 144.51;
   const LIVE_DAILY_URL = 'https://ellencheng503.github.io/kana-keiko/?action=daily';
 
   const ICON_SPEAKER_LG = `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
@@ -23,14 +25,25 @@
     chartScript: 'h',
     chartSet: 'base',
 
-    // 手寫練習狀態
+    // 手寫工作坊
     writePoolType: 'current',
     writeBlindMode: false,
     writeList: [],
     writeIdx: 0,
 
-    // 全螢幕學習／測驗視窗狀態
-    session: null
+    // 課堂內嵌描寫／默寫切換
+    learnBlindMode: false,
+
+    // 微課程／測驗／單字反記憶階段
+    session: null,
+
+    // 隨機抽認閃卡狀態
+    flash: {
+      poolMode: 'learned',
+      deck: [],
+      idx: 0,
+      flipped: false
+    }
   };
 
   let learnPad = null;
@@ -48,19 +61,15 @@
       $('storageAlert').classList.remove('hidden');
     }
 
-    // 即時本機自動儲存狀態指示
     window.KanaEngine.onSave(() => {
       const pill = $('saveStatusPill');
       const txt = $('saveStatusText');
       if (!pill || !txt) return;
       pill.classList.add('saving');
       txt.textContent = '已記憶';
-      setTimeout(() => {
-        pill.classList.remove('saving');
-      }, 550);
+      setTimeout(() => pill.classList.remove('saving'), 550);
     });
 
-    // 語音分段播放視覺同步（清楚呈現「念假名 → 停頓 → 念單字」）
     window.KanaEngine.onSpeechStage((stage, item) => {
       const encodeKanaBtn = $('btnEncodeKanaOnly');
       const encodeWordBtn = $('btnEncodeWordOnly');
@@ -73,25 +82,20 @@
         el.classList.toggle('is-speaking', stage === 'kana');
       });
 
-      // 首頁預覽膠囊同步亮起
       document.querySelectorAll('.hero-kana-pill').forEach(el => {
         el.classList.toggle('playing', !!(stage && item && el.dataset.kanaId === item.id));
       });
     });
 
-    // 每日練習時間到達時，顯示 App 內置頂動態島提醒橫幅
     window.KanaEngine.onReminderDue((info) => {
       showInAppReminderBanner(info.title, info.body);
-      if (info.clicked) {
-        launchSmartDailyAction();
-      }
+      if (info.clicked) launchSmartDailyAction();
     });
 
-    // 初始化雙大尺寸高解析度手寫畫布
     learnPad = window.KanaPad.create($('learnTraceCanvas'), {
       showGhost: true,
       onStrokeChange: (cur, exp) => {
-        $('learnTraceStrokes').textContent = exp ? `${cur} / ${exp} 畫` : `${cur} 畫`;
+        $('learnTraceStrokes').textContent = exp ? `${cur}/${exp}畫` : `${cur}畫`;
       }
     });
 
@@ -102,7 +106,6 @@
       }
     });
 
-    // 預設定位至下一堂推薦課程所在章節
     const nextLesson = window.KanaEngine.getNextRecommendedLesson();
     const chIdx = window.KanaDB.CHAPTERS.findIndex(ch => ch.lessons.some(l => l.id === nextLesson.id));
     UI.selectedChapterIdx = chIdx >= 0 ? chIdx : 0;
@@ -112,17 +115,13 @@
     loadWritePool('current');
     window.KanaEngine.preloadLessonAudio(nextLesson.chars);
 
-    // 註冊最新版 Service Worker 並監聽通知點擊事件
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('sw.js?v=6.0').catch(() => {});
+      navigator.serviceWorker.register('sw.js?v=7.0').catch(() => {});
       navigator.serviceWorker.addEventListener('message', (ev) => {
-        if (ev.data && ev.data.type === 'START_DAILY_SESSION') {
-          launchSmartDailyAction();
-        }
+        if (ev.data && ev.data.type === 'START_DAILY_SESSION') launchSmartDailyAction();
       });
     }
 
-    // 處理從推播通知、行事曆鬧鐘連結或桌面長按捷徑進入的深層動作 (?action=daily|review|write)
     handleDeepLinkAction();
   }
 
@@ -131,22 +130,13 @@
       const params = new URLSearchParams(window.location.search);
       const action = params.get('action');
       if (!action) return;
-
-      // 清除網址參數避免重整重複觸發
       if (window.history && window.history.replaceState) {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
-
       setTimeout(() => {
-        if (action === 'daily') {
-          launchSmartDailyAction();
-        } else if (action === 'review') {
-          const items = window.KanaEngine.getSmartReviewItems(12);
-          if (items.length >= 3) startQuizOnlySession(items, 'review', '智慧複習');
-          else launchSmartDailyAction();
-        } else if (action === 'write') {
-          switchTab('write');
-        }
+        if (action === 'daily') launchSmartDailyAction();
+        else if (action === 'review') openFlashcardModal('learned');
+        else if (action === 'write') switchTab('write');
       }, 180);
     } catch (_) {}
   }
@@ -163,18 +153,13 @@
       return;
     }
 
-    const stats = window.KanaEngine.getOverviewStats();
-    if (stats.dueCount >= 4) {
-      const dueItems = window.KanaEngine.getSmartReviewItems(12);
-      startQuizOnlySession(dueItems, 'review', '今日黃金複習');
-    } else {
-      startGuidedLesson(window.KanaEngine.getNextRecommendedLesson());
-    }
+    const activeDay = window.KanaEngine.getActiveSevenDayItem();
+    startDayPlanAction(activeDay);
   }
 
   function showInAppReminderBanner(title, body) {
-    $('inAppPushTitle').textContent = title || '五十音 · 今日 3 分鐘練習時間';
-    $('inAppPushBody').textContent = body || '趁現在花 3 分鐘複習，記憶最牢固！';
+    $('inAppPushTitle').textContent = title || '五十音 · 今日 3 分鐘圖像記憶';
+    $('inAppPushBody').textContent = body || '趁現在花 3 分鐘邊寫邊唸，記憶最牢固！';
     $('inAppPushBanner').classList.remove('hidden');
     window.KanaEngine.playTone('correct');
   }
@@ -189,7 +174,6 @@
     const isMincho = settings.fontStyle === 'mincho';
     document.body.classList.toggle('font-mincho', isMincho);
 
-    // 更新頂部提醒膠囊狀態
     const remBtn = $('btnOpenReminder');
     const remLabel = $('navReminderLabel');
     if (settings.reminderEnabled) {
@@ -200,7 +184,11 @@
       remLabel.textContent = '提醒';
     }
 
-    // 同步偏好設定面板 Segmented Controls
+    const hideRom = !!settings.hideChartRomaji;
+    $('btnToggleChartRomaji').classList.toggle('active', hideRom);
+    $('chartRomajiToggleLabel').textContent = hideRom ? '已遮拼音（點字揭曉）' : '遮拼音自測';
+    $('gojuonGrid').classList.toggle('mask-romaji', hideRom);
+
     syncSegmentedActive('prefFontSeg', settings.fontStyle || 'gothic');
     syncSegmentedActive('prefSpeedSeg', settings.speechSpeed || 'normal');
     syncSegmentedActive('prefAutoNextSeg', settings.autoAdvanceQuiz !== false ? 'on' : 'off');
@@ -245,10 +233,7 @@
 
   async function copyTextSafe(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return true;
-      } catch (_) {}
+      try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
     }
     try {
       const ta = document.createElement('textarea');
@@ -266,23 +251,21 @@
     }
   }
 
-  // ==================== Apple Continuity 斷點續學快照 ====================
+  // ==================== Continuity 斷點續學 ====================
   function persistContinuitySnapshot() {
     const s = UI.session;
-    if (!s || s.phase === 'result') {
-      window.KanaEngine.clearContinuitySession();
+    if (!s || s.phase === 'result' || s.mode === 'word-reverse') {
+      if (s && s.phase === 'result') window.KanaEngine.clearContinuitySession();
       return;
     }
-
     const effectiveQIdx = s.phase === 'quiz' && s.answeredCurrent ? s.qIdx + 1 : s.qIdx;
     if (s.phase === 'quiz' && effectiveQIdx >= s.questions.length) {
       window.KanaEngine.clearContinuitySession();
       return;
     }
-
     window.KanaEngine.saveContinuitySession({
       mode: s.mode,
-      lessonId: s.lesson ? s.lesson.id : null,
+      lessonIds: s.lessonIds || (s.lesson ? [s.lesson.id] : []),
       title: s.title,
       phase: s.phase,
       learnCharIds: (s.learnChars || []).map(c => c.id),
@@ -304,17 +287,12 @@
   function resumeContinuitySession() {
     const snap = window.KanaEngine.getContinuitySession();
     if (!snap) return;
-
-    const learnChars = (snap.learnCharIds || [])
-      .map(id => window.KanaDB.BY_ID[id])
-      .filter(Boolean);
-
+    const learnChars = (snap.learnCharIds || []).map(id => window.KanaDB.BY_ID[id]).filter(Boolean);
     if (!learnChars.length) {
       window.KanaEngine.clearContinuitySession();
       renderHomeView();
       return;
     }
-
     window.KanaEngine.preloadLessonAudio(learnChars);
 
     const questions = (snap.questions || [])
@@ -322,19 +300,15 @@
         const item = window.KanaDB.BY_ID[q.itemId];
         const choices = (q.choiceIds || []).map(cid => window.KanaDB.BY_ID[cid]).filter(Boolean);
         if (!item || choices.length < 2) return null;
-        return {
-          item,
-          type: q.type,
-          choices,
-          wordMasked: q.wordMasked,
-          retried: !!q.retried
-        };
+        return { item, type: q.type, choices, wordMasked: q.wordMasked, retried: !!q.retried };
       })
       .filter(Boolean);
 
+    const lids = Array.isArray(snap.lessonIds) ? snap.lessonIds : (snap.lessonId ? [snap.lessonId] : []);
     UI.session = {
       mode: snap.mode || 'lesson',
-      lesson: snap.lessonId ? window.KanaDB.LESSON_BY_ID[snap.lessonId] : null,
+      lessonIds: lids,
+      lesson: lids[0] ? window.KanaDB.LESSON_BY_ID[lids[0]] : null,
       title: snap.title || '練習',
       phase: snap.phase === 'quiz' && questions.length ? 'quiz' : 'learn',
       learnChars,
@@ -349,7 +323,6 @@
 
     $('sessionOverlay').classList.remove('hidden');
     $('sessionResultBody').classList.add('hidden');
-
     if (UI.session.phase === 'learn') {
       $('sessionLearnBody').classList.remove('hidden');
       $('sessionQuizBody').classList.add('hidden');
@@ -363,13 +336,9 @@
 
   // ==================== 全域事件綁定 ====================
   function bindGlobalEvents() {
-    // 置頂動態島提醒橫幅
     $('btnInAppPushStart').addEventListener('click', launchSmartDailyAction);
-    $('btnInAppPushClose').addEventListener('click', () => {
-      $('inAppPushBanner').classList.add('hidden');
-    });
+    $('btnInAppPushClose').addEventListener('click', () => $('inAppPushBanner').classList.add('hidden'));
 
-    // 頂部導覽列：提醒設定、偏好設定與深淺模式
     $('btnOpenReminder').addEventListener('click', openReminderSheet);
     $('btnHomeSetupReminder').addEventListener('click', openReminderSheet);
     $('btnStatsConfigReminder').addEventListener('click', openReminderSheet);
@@ -388,7 +357,6 @@
       if (learnPad) learnPad.redraw();
     });
 
-    // 偏好設定面板內 Segmented Controls
     $('prefFontSeg').addEventListener('click', e => {
       const b = e.target.closest('[data-val]');
       if (!b) return;
@@ -422,22 +390,18 @@
       applyUserSettings();
     });
 
-    // 每日練習通知設定面板
+    // 每日練習通知面板
     $('btnReminderClose').addEventListener('click', closeReminderSheet);
     $('reminderSheetBackdrop').addEventListener('click', e => {
       if (e.target.id === 'reminderSheetBackdrop') closeReminderSheet();
     });
-
     $('reminderPresets').addEventListener('click', e => {
       const chip = e.target.closest('[data-time]');
       if (!chip) return;
       $('reminderTimeInput').value = chip.dataset.time;
       syncPresetChips(chip.dataset.time);
     });
-
-    $('reminderTimeInput').addEventListener('input', () => {
-      syncPresetChips($('reminderTimeInput').value);
-    });
+    $('reminderTimeInput').addEventListener('input', () => syncPresetChips($('reminderTimeInput').value));
 
     $('btnSaveReminder').addEventListener('click', async () => {
       const chosenTime = $('reminderTimeInput').value || '21:00';
@@ -445,28 +409,23 @@
       applyUserSettings();
       refreshAllViews();
       renderReminderSheetState();
-
       if (res.permission === 'granted') {
         await window.KanaEngine.sendPracticeNotification({ isTest: true });
         showToast(`已開啟每日 ${chosenTime} 練習推播通知`);
-      } else if (res.permission === 'denied') {
-        showToast(`已設定每日 ${chosenTime} 提醒（建議搭配下方手機鬧鐘）`);
       } else {
-        showToast(`已開啟每日 ${chosenTime} 練習提醒`);
+        showToast(`已設定每日 ${chosenTime} 提醒（手機推薦搭配下方鬧鐘）`);
       }
     });
 
     $('btnTestReminder').addEventListener('click', async () => {
       const chosenTime = $('reminderTimeInput').value || '21:00';
-      const res = await window.KanaEngine.requestAndEnableReminder(chosenTime);
+      await window.KanaEngine.requestAndEnableReminder(chosenTime);
       applyUserSettings();
       refreshAllViews();
       renderReminderSheetState();
-
       const sent = await window.KanaEngine.sendPracticeNotification({ isTest: true });
-      if (sent.shownNative) {
-        showToast('已發送系統測試通知！請查看螢幕上方或通知中心');
-      } else {
+      if (sent.shownNative) showToast('已發送系統測試通知！請查看螢幕上方或通知中心');
+      else {
         showInAppReminderBanner(sent.title, sent.body);
         showToast('已顯示提醒預覽（手機鎖屏推薦點下方加入手機鬧鐘）');
       }
@@ -496,41 +455,54 @@
       window.KanaEngine.updateSetting('reminderEnabled', true);
       applyUserSettings();
       refreshAllViews();
-      const url = window.KanaEngine.getGoogleCalendarReminderUrl(chosenTime, LIVE_DAILY_URL);
-      window.open(url, '_blank', 'noopener');
+      window.open(window.KanaEngine.getGoogleCalendarReminderUrl(chosenTime, LIVE_DAILY_URL), '_blank', 'noopener');
     });
 
-    // iOS 底部 4 分頁導覽列
+    // 底部 4 分頁
     document.querySelectorAll('.ios-tab').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // Apple Continuity 斷點續學橫幅
     $('btnContinuityResume').addEventListener('click', resumeContinuitySession);
     $('btnContinuityDismiss').addEventListener('click', () => {
       window.KanaEngine.clearContinuitySession();
       renderHomeView();
     });
 
-    // 首頁主行動與 Bento 特訓
+    // 首頁主行動與四大科學特訓
     $('btnHeroStart').addEventListener('click', () => {
-      const lesson = window.KanaEngine.getNextRecommendedLesson();
-      startGuidedLesson(lesson);
+      const activeDay = window.KanaEngine.getActiveSevenDayItem();
+      startDayPlanAction(activeDay);
     });
 
+    $('btnFlashcardBlitz').addEventListener('click', () => openFlashcardModal('learned'));
+    $('btnWordReverseBlitz').addEventListener('click', () => startWordReverseSession('all', '單字＆日本菜單反記憶'));
+    $('btnConfusableBlitz').addEventListener('click', startConfusableBlitz);
     $('btnSmartReview').addEventListener('click', () => {
       const items = window.KanaEngine.getSmartReviewItems(12);
       if (items.length < 3) {
-        showToast('先完成第 1 課，系統即會自動排程複習');
-        startGuidedLesson(window.KanaEngine.getNextRecommendedLesson());
+        showToast('先學完 Day 1 前幾個字，即會啟動遺忘曲線複習！');
+        startDayPlanAction(window.KanaEngine.getActiveSevenDayItem());
         return;
       }
-      startQuizOnlySession(items, 'review', '智慧複習');
+      startQuizOnlySession(items, 'review', '艾賓浩斯弱點複習');
     });
 
-    $('btnConfusableBlitz').addEventListener('click', startConfusableBlitz);
+    $('homePlanSwitch').addEventListener('click', e => {
+      const btn = e.target.closest('[data-plan]');
+      if (!btn) return;
+      window.KanaEngine.updateSetting('homeMode', btn.dataset.plan);
+      renderHomeView();
+    });
 
-    // 五十音圖 Segmented Control
+    // 五十音表控制與遮拼音自測開關
+    $('btnToggleChartRomaji').addEventListener('click', () => {
+      const cur = !!window.KanaEngine.getSettings().hideChartRomaji;
+      window.KanaEngine.updateSetting('hideChartRomaji', !cur);
+      applyUserSettings();
+      showToast(!cur ? '已遮住羅馬拼音！先在心裡唸，點字卡即可聽音核對' : '已恢復顯示羅馬拼音');
+    });
+
     $('chartScriptTabs').addEventListener('click', e => {
       const btn = e.target.closest('[data-script]');
       if (!btn) return;
@@ -549,14 +521,13 @@
       renderGojuonChart();
     });
 
-    // 手寫工作坊控制項
+    // 手寫分頁（① 描寫 -> ② 默寫 -> ③ 核對）
     $('writePoolTabs').addEventListener('click', e => {
       const btn = e.target.closest('[data-pool]');
       if (!btn) return;
       $('writePoolTabs').querySelectorAll('.seg-opt').forEach(b => b.classList.toggle('active', b === btn));
       loadWritePool(btn.dataset.pool);
     });
-
     $('btnModeTrace').addEventListener('click', () => setWriteBlindMode(false));
     $('btnModeBlind').addEventListener('click', () => setWriteBlindMode(true));
 
@@ -566,8 +537,11 @@
     };
     $('btnWriteSpeak').addEventListener('click', playCurrentWriteAudio);
     $('btnWriteTargetAudio').addEventListener('click', playCurrentWriteAudio);
+    $('btnWritePeek').addEventListener('click', () => {
+      const it = UI.writeList[UI.writeIdx];
+      if (it) openKanaDetailSheet(it);
+    });
 
-    $('btnWritePeek').addEventListener('click', () => dojoPad.peekGhost(1400));
     $('btnDojoUndo').addEventListener('click', () => dojoPad.undo());
     $('btnDojoClear').addEventListener('click', () => {
       dojoPad.clear();
@@ -585,11 +559,11 @@
       renderDojoCurrent();
     });
 
-    // 進度分頁：弱點練習、一鍵跨裝置同步碼、備份與重置
+    // 進度與同步
     $('btnDrillWeakest').addEventListener('click', () => {
       const items = window.KanaEngine.getSmartReviewItems(10);
       if (items.length < 2) {
-        showToast('完成第 1 課測驗後即可啟動專項練習');
+        showToast('完成第 1 課後即可啟動弱點專項練習');
         return;
       }
       startQuizOnlySession(items, 'review', '弱點專項練習');
@@ -598,14 +572,12 @@
     $('btnCopySyncCode').addEventListener('click', async () => {
       const code = window.KanaEngine.generateSyncCode();
       const copied = await copyTextSafe(code);
-      if (copied) {
-        showToast('已複製進度同步碼，可貼至另一台裝置');
-      } else {
+      if (copied) showToast('已複製進度同步碼，可貼至另一台裝置');
+      else {
         $('syncCodeInput').value = code;
         $('syncModalBackdrop').classList.remove('hidden');
         $('syncCodeInput').focus();
         $('syncCodeInput').select();
-        showToast('請長按複製視窗內的同步碼');
       }
     });
 
@@ -614,36 +586,23 @@
       $('syncModalBackdrop').classList.remove('hidden');
       setTimeout(() => $('syncCodeInput').focus(), 50);
     });
-
-    $('btnSyncCancel').addEventListener('click', () => {
-      $('syncModalBackdrop').classList.add('hidden');
-    });
-
+    $('btnSyncCancel').addEventListener('click', () => $('syncModalBackdrop').classList.add('hidden'));
     $('syncModalBackdrop').addEventListener('click', e => {
-      if (e.target.id === 'syncModalBackdrop') {
-        $('syncModalBackdrop').classList.add('hidden');
-      }
+      if (e.target.id === 'syncModalBackdrop') $('syncModalBackdrop').classList.add('hidden');
     });
-
     $('btnSyncConfirm').addEventListener('click', () => {
       const raw = $('syncCodeInput').value.trim();
-      if (!raw) {
-        showToast('請先貼上 KANA4- 開頭的同步碼');
-        return;
-      }
+      if (!raw) { showToast('請先貼上 KANA4- 開頭的同步碼'); return; }
       try {
-        const ok = window.KanaEngine.restoreFromSyncCode(raw);
-        if (ok) {
+        if (window.KanaEngine.restoreFromSyncCode(raw)) {
           window.KanaEngine.clearContinuitySession();
           $('syncModalBackdrop').classList.add('hidden');
           refreshAllViews();
           loadWritePool(UI.writePoolType);
           showToast('進度已成功同步至此裝置');
-        } else {
-          showToast('同步碼格式不正確，請確認完整複製');
-        }
+        } else showToast('同步碼格式不正確');
       } catch (_) {
-        showToast('同步碼無法解析，請確認完整複製');
+        showToast('同步碼無法解析');
       }
     });
 
@@ -651,7 +610,6 @@
       window.KanaEngine.exportBackupJSON();
       showToast('已下載進度備份檔 (.json)');
     });
-
     $('btnImportBackup').addEventListener('click', () => $('fileImportInput').click());
     $('fileImportInput').addEventListener('change', e => {
       const file = e.target.files && e.target.files[0];
@@ -660,16 +618,13 @@
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const ok = window.KanaEngine.importBackupJSON(reader.result);
-          if (ok) {
+          if (window.KanaEngine.importBackupJSON(reader.result)) {
             window.KanaEngine.clearContinuitySession();
             applyUserSettings();
             refreshAllViews();
             loadWritePool(UI.writePoolType);
             showToast('進度備份已還原');
-          } else {
-            showToast('備份檔格式不正確');
-          }
+          } else showToast('備份檔格式不正確');
         } catch (_) {
           showToast('無法讀取該備份檔');
         }
@@ -678,7 +633,7 @@
     });
 
     $('btnResetProgress').addEventListener('click', () => {
-      if (confirm('確定要重置所有學習紀錄嗎？此操作將清空本機記憶排程。')) {
+      if (confirm('確定要重置所有學習紀錄嗎？')) {
         window.KanaEngine.resetAllProgress();
         refreshAllViews();
         loadWritePool('current');
@@ -686,22 +641,27 @@
       }
     });
 
-    // 全螢幕學習 Sheet 控制
+    // 課堂學習卡事件（含彩色插畫字形重疊切換、描寫/默寫切換）
     $('btnSessionClose').addEventListener('click', closeSessionOverlay);
     $('btnSkipToQuiz').addEventListener('click', () => {
-      if (UI.session && UI.session.lesson) {
-        beginQuizPhase(UI.session.lesson.chars, 'lesson');
+      if (UI.session && UI.session.learnChars) {
+        beginQuizPhase(UI.session.learnChars, 'lesson');
       }
     });
 
-    // 課堂分段發音控制
+    $('btnPictoToggle').addEventListener('click', () => {
+      if (!UI.session || UI.session.phase !== 'learn') return;
+      const cur = window.KanaEngine.getSettings().pictoOverlay !== false;
+      window.KanaEngine.updateSetting('pictoOverlay', !cur);
+      const item = UI.session.learnChars[UI.session.learnIdx];
+      renderLearnPictograph(item);
+    });
+
     $('btnEncodeKanaOnly').addEventListener('click', () => {
       if (UI.session && UI.session.phase === 'learn') {
-        const it = UI.session.learnChars[UI.session.learnIdx];
-        window.KanaEngine.speakKanaOnly(it);
+        window.KanaEngine.speakKanaOnly(UI.session.learnChars[UI.session.learnIdx]);
       }
     });
-
     $('btnEncodeWordOnly').addEventListener('click', () => {
       if (UI.session && UI.session.phase === 'learn') {
         const it = UI.session.learnChars[UI.session.learnIdx];
@@ -709,25 +669,23 @@
         else window.KanaEngine.speakKanaOnly(it);
       }
     });
-
     $('btnEncodeSpeak').addEventListener('click', () => {
       if (UI.session && UI.session.phase === 'learn') {
-        const it = UI.session.learnChars[UI.session.learnIdx];
-        window.KanaEngine.speakItem(it, true);
+        window.KanaEngine.speakItem(UI.session.learnChars[UI.session.learnIdx], true);
       }
     });
 
-    // 課堂內大畫布手寫工具列
+    $('btnLearnModeTrace').addEventListener('click', () => setLearnBlindMode(false));
+    $('btnLearnModeBlind').addEventListener('click', () => setLearnBlindMode(true));
+
     $('btnLearnTraceUndo').addEventListener('click', () => {
       learnPad.undo();
       $('learnTraceVerdict').classList.add('hidden');
     });
-
     $('btnLearnTraceClear').addEventListener('click', () => {
       learnPad.clear();
       $('learnTraceVerdict').classList.add('hidden');
     });
-
     $('btnLearnTraceCheck').addEventListener('click', evaluateLearnTrace);
 
     $('btnLearnPrev').addEventListener('click', () => {
@@ -735,7 +693,6 @@
       UI.session.learnIdx--;
       renderLearnStep();
     });
-
     $('btnLearnNext').addEventListener('click', () => {
       if (!UI.session) return;
       if (UI.session.learnIdx < UI.session.learnChars.length - 1) {
@@ -748,27 +705,55 @@
 
     $('btnQuizHint').addEventListener('click', showQuizEtymologyHint);
     $('btnFbSpeak').addEventListener('click', () => {
-      if (UI.session && UI.session.currentQuestion) {
-        window.KanaEngine.speakItem(UI.session.currentQuestion.item, true);
-      }
+      if (!UI.session || !UI.session.currentQuestion) return;
+      const q = UI.session.currentQuestion;
+      if (q.target) window.KanaEngine.speak(q.target.jp);
+      else if (q.item) window.KanaEngine.speakItem(q.item, true);
     });
     $('btnQuizContinue').addEventListener('click', nextQuizStep);
     $('btnResultHome').addEventListener('click', closeSessionOverlay);
     $('btnResultNextAction').addEventListener('click', () => {
-      const nextLesson = window.KanaEngine.getNextRecommendedLesson();
-      startGuidedLesson(nextLesson);
+      closeSessionOverlay();
+      const activeDay = window.KanaEngine.getActiveSevenDayItem();
+      startDayPlanAction(activeDay);
     });
 
-    // Kana Inspector Bottom Sheet 關閉
+    // 隨機抽認閃卡事件
+    $('btnFlashClose').addEventListener('click', closeFlashcardModal);
+    $('flashPoolTabs').addEventListener('click', e => {
+      const b = e.target.closest('[data-fpool]');
+      if (!b) return;
+      $('flashPoolTabs').querySelectorAll('.seg-opt').forEach(el => el.classList.toggle('active', el === b));
+      loadFlashDeck(b.dataset.fpool);
+    });
+    $('btnFlashPeekPicto').addEventListener('click', e => {
+      e.stopPropagation();
+      const item = UI.flash.deck[UI.flash.idx];
+      if (!item) return;
+      $('flashFrontPicto').innerHTML = window.KanaPictographs.renderSVG(item, false);
+      $('flashFrontPicto').classList.remove('hidden');
+      $('btnFlashPeekPicto').classList.add('hidden');
+    });
+    $('flashcardStage').addEventListener('click', (e) => {
+      if (e.target.closest('#btnFlashReplay') || e.target.closest('#btnFlashPeekPicto')) return;
+      if (!UI.flash.flipped) flipCurrentFlashcard();
+    });
+    $('btnFlashFlip').addEventListener('click', flipCurrentFlashcard);
+    $('btnFlashReplay').addEventListener('click', e => {
+      e.stopPropagation();
+      const item = UI.flash.deck[UI.flash.idx];
+      if (item) window.KanaEngine.speakItem(item, true);
+    });
+    $('btnFlashAgain').addEventListener('click', () => answerFlashcard(false));
+    $('btnFlashGood').addEventListener('click', () => answerFlashcard(true));
+
+    // Bottom sheet close
     $('btnSheetClose').addEventListener('click', closeDetailSheet);
     $('detailSheetBackdrop').addEventListener('click', e => {
       if (e.target.id === 'detailSheetBackdrop') closeDetailSheet();
     });
 
-    // 電腦版超直覺鍵盤快捷鍵支援（1~4 選答案、空白鍵重聽、Enter/方向鍵換頁）
     document.addEventListener('keydown', handleKeyboardShortcuts);
-
-    // 視窗尺寸變更時重算畫布解析度
     window.addEventListener('resize', () => {
       if (UI.activeTab === 'write' && dojoPad) dojoPad.resize();
       if (UI.session && UI.session.phase === 'learn' && learnPad) learnPad.resize();
@@ -776,6 +761,21 @@
   }
 
   function handleKeyboardShortcuts(e) {
+    if (!$('flashcardOverlay').classList.contains('hidden')) {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        if (!UI.flash.flipped) flipCurrentFlashcard();
+        else answerFlashcard(true);
+      } else if (UI.flash.flipped && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        answerFlashcard(false);
+      } else if (UI.flash.flipped && e.key === 'ArrowRight') {
+        e.preventDefault();
+        answerFlashcard(true);
+      }
+      return;
+    }
+
     if (!UI.session || $('sessionOverlay').classList.contains('hidden')) return;
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
 
@@ -802,14 +802,11 @@
       } else if (s.answeredCurrent && (e.key === 'Enter' || e.key === 'ArrowRight' || e.key === ' ')) {
         e.preventDefault();
         nextQuizStep();
-      } else if (!s.answeredCurrent && e.key === ' ') {
-        e.preventDefault();
-        if (s.currentQuestion) window.KanaEngine.speakItem(s.currentQuestion.item, true);
       }
     }
   }
 
-  // ==================== 每日提醒與偏好面板控制 ====================
+  // ==================== 每日提醒與偏好面板 ====================
   function openReminderSheet() {
     const settings = window.KanaEngine.getSettings();
     const t = settings.reminderTime || '21:00';
@@ -818,46 +815,32 @@
     renderReminderSheetState();
     $('reminderSheetBackdrop').classList.remove('hidden');
   }
-
-  function closeReminderSheet() {
-    $('reminderSheetBackdrop').classList.add('hidden');
-  }
-
+  function closeReminderSheet() { $('reminderSheetBackdrop').classList.add('hidden'); }
   function syncPresetChips(timeVal) {
     $('reminderPresets').querySelectorAll('.preset-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.time === timeVal);
     });
   }
-
   function renderReminderSheetState() {
     const settings = window.KanaEngine.getSettings();
     const sup = window.KanaEngine.getNotificationSupport();
     const noteEl = $('reminderPermissionStatus');
-    const saveBtn = $('btnSaveReminder');
-    const disBtn = $('btnDisableReminder');
-
-    disBtn.classList.toggle('hidden', !settings.reminderEnabled);
-    saveBtn.textContent = settings.reminderEnabled ? '更新提醒時間' : '開啟每日推播通知';
+    $('btnDisableReminder').classList.toggle('hidden', !settings.reminderEnabled);
+    $('btnSaveReminder').textContent = settings.reminderEnabled ? '更新提醒時間' : '開啟每日推播通知';
 
     if (sup.isIOS && !sup.isStandalone) {
-      noteEl.innerHTML = '提示：iPhone Safari 建議先點瀏覽器下方「分享 → 加入主畫面」，或直接使用下方<strong>「加入 iPhone 鬧鐘 (.ics)」</strong>鎖屏也會準時響鈴！';
+      noteEl.innerHTML = '提示：iPhone Safari 建議點下方<strong>「加入 iPhone 鬧鐘 (.ics)」</strong>，鎖屏或關閉網頁也會 100% 每天準時響鈴！';
     } else if (sup.permission === 'granted' && settings.reminderEnabled) {
-      noteEl.innerHTML = `✅ 系統推播權限已啟用 · 將於每天 <strong>${escapeHtml(settings.reminderTime)}</strong> 自動提醒`;
+      noteEl.innerHTML = `✅ 系統推播已啟用 · 將於每天 <strong>${escapeHtml(settings.reminderTime)}</strong> 準時提醒`;
     } else if (sup.permission === 'denied') {
-      noteEl.innerHTML = '⚠️ 瀏覽器通知權限目前為關閉，請在網址列鎖頭開啟通知，或直接點下方加入手機行事曆鬧鐘。';
+      noteEl.innerHTML = '⚠️ 瀏覽器通知權限目前關閉，可直接點下方加入手機行事曆鬧鐘確保每天提醒。';
     } else {
-      noteEl.textContent = '開啟後瀏覽器將於指定時間跳出通知；搭配下方手機行事曆鬧鐘可確保鎖屏必響。';
+      noteEl.textContent = '開啟後將於指定時段跳出通知；搭配下方手機行事曆鬧鐘可確保鎖屏必響。';
     }
   }
 
-  function openPrefsSheet() {
-    applyUserSettings();
-    $('prefsSheetBackdrop').classList.remove('hidden');
-  }
-
-  function closePrefsSheet() {
-    $('prefsSheetBackdrop').classList.add('hidden');
-  }
+  function openPrefsSheet() { applyUserSettings(); $('prefsSheetBackdrop').classList.remove('hidden'); }
+  function closePrefsSheet() { $('prefsSheetBackdrop').classList.add('hidden'); }
 
   function switchTab(tabId) {
     window.KanaEngine.stopSpeech();
@@ -868,9 +851,7 @@
 
     if (tabId === 'home') renderHomeView();
     if (tabId === 'chart') renderGojuonChart();
-    if (tabId === 'write') {
-      setTimeout(() => dojoPad.resize(), 30);
-    }
+    if (tabId === 'write') setTimeout(() => dojoPad.resize(), 30);
     if (tabId === 'stats') renderStatsView();
   }
 
@@ -882,59 +863,57 @@
     renderStatsView();
   }
 
-  // ==================== TAB 1：渲染學習首頁 ====================
+  // ==================== TAB 1：渲染王可樂 7 天計畫與學習首頁 ====================
   function renderHomeView() {
     const stats = window.KanaEngine.getOverviewStats();
     const state = window.KanaEngine.getState();
     const settings = window.KanaEngine.getSettings();
-    const nextLesson = window.KanaEngine.getNextRecommendedLesson();
-    const nextIdx = window.KanaDB.ALL_LESSONS.findIndex(l => l.id === nextLesson.id) + 1;
+    const daysStatus = window.KanaEngine.getSevenDayStatus();
+    const activeDay = window.KanaEngine.getActiveSevenDayItem();
+    const doneDaysCount = daysStatus.filter(d => d.isDone).length;
 
     $('headerStreak').textContent = `${stats.streak} 天`;
-    $('courseDoneSummary').textContent = `${stats.doneLessonsCount} / ${stats.totalLessonsCount} 課`;
+    $('courseDoneSummary').textContent = `7 天計畫已完成 ${doneDaysCount} / 7`;
 
-    // Continuity 斷點續學橫幅
+    // Continuity 橫幅
     const snap = window.KanaEngine.getContinuitySession();
     if (snap && Array.isArray(snap.learnCharIds) && snap.learnCharIds.length > 0) {
       $('continuityBanner').classList.remove('hidden');
       $('continuityTitle').textContent = `接續「${snap.title || '上次練習'}」`;
       $('continuitySub').textContent = snap.phase === 'learn'
-        ? `字源與描摹 · 第 ${Math.min((snap.learnIdx || 0) + 1, snap.learnCharIds.length)} / ${snap.learnCharIds.length} 字`
+        ? `圖像與描寫 · 第 ${Math.min((snap.learnIdx || 0) + 1, snap.learnCharIds.length)} / ${snap.learnCharIds.length} 字`
         : `提取測驗 · 第 ${Math.min((snap.qIdx || 0) + 1, Math.max(1, (snap.questions || []).length))} / ${Math.max(1, (snap.questions || []).length)} 題`;
     } else {
       $('continuityBanner').classList.add('hidden');
     }
 
-    // Apple Fitness 圓環與今日狀態智慧提示
+    // 圓環進度
     const goalRatio = Math.min(1, stats.todayCount / Math.max(1, stats.dailyGoal));
     const ringEl = $('dailyRingCircle');
     ringEl.style.strokeDasharray = String(RING_CIRCUMFERENCE);
     ringEl.style.strokeDashoffset = String((RING_CIRCUMFERENCE * (1 - goalRatio)).toFixed(2));
     $('dailyGoalBadge').textContent = `${stats.todayCount}/${stats.dailyGoal}`;
 
-    if (stats.todayCount >= stats.dailyGoal) {
-      $('heroGoalStatus').textContent = '今日目標已達成 · 記憶穩定成長中';
-    } else if (stats.todayCount > 0) {
-      $('heroGoalStatus').textContent = `今日還差 ${stats.dailyGoal - stats.todayCount} 題達標`;
-    } else {
-      $('heroGoalStatus').textContent = '今日目標 · 3 分鐘微課程';
-    }
+    // Hero 卡片綁定當前 Day 任務
+    $('heroGoalStatus').textContent = `${activeDay.badge} · 圖像諧音 × 邊寫邊唸`;
+    $('heroLessonTitle').textContent = activeDay.title;
+    $('heroLessonDesc').textContent = activeDay.focus;
+    $('btnHeroStartLabel').textContent = activeDay.specialMode === 'day5-blitz'
+      ? '開始 Day 5 隨機打散總驗收'
+      : `開始 Day ${activeDay.day} 圖像記憶課`;
 
-    // Hero 推薦課程卡片
-    const scriptBadge = nextLesson.script === 'h' ? '平假名' : '片假名';
-    $('heroLessonTitle').textContent = `第 ${nextIdx} 課 · ${scriptBadge} ${nextLesson.title}`;
-    $('heroLessonDesc').textContent = '點選下方假名可先試聽真人感發音';
-    $('btnHeroStartLabel').textContent = state.doneLessons.length === 0
-      ? '開始第 1 課（3 分鐘）'
-      : `開始第 ${nextIdx} 課（${nextLesson.chars.length} 字）`;
+    // Hero 假名預覽列
+    const previewChars = activeDay.lessonIds.length
+      ? activeDay.lessonIds.flatMap(id => (window.KanaDB.LESSON_BY_ID[id] ? window.KanaDB.LESSON_BY_ID[id].chars : [])).slice(0, 6)
+      : window.KanaEngine.getRandomFlashcardPool('hira-all', 6);
 
     const strip = $('heroKanaStrip');
     strip.innerHTML = '';
-    nextLesson.chars.slice(0, 6).forEach(it => {
+    previewChars.forEach(it => {
       const btn = document.createElement('button');
       btn.className = 'hero-kana-pill';
       btn.dataset.kanaId = it.id;
-      btn.title = '點選試聽發音';
+      btn.title = '點選試聽真人發音';
       btn.innerHTML = `<span class="k" lang="ja">${escapeHtml(it.kana)}</span><span class="r">${escapeHtml(it.romaji)}</span>`;
       btn.addEventListener('click', () => window.KanaEngine.speakItem(it, true));
       strip.appendChild(btn);
@@ -945,18 +924,18 @@
     $('homeKataCount').textContent = `${stats.kataBaseLearned} / ${stats.kataBaseTotal}`;
     $('homeKataBar').style.width = `${Math.round((stats.kataBaseLearned / stats.kataBaseTotal) * 100)}%`;
 
-    // 首頁每日提醒卡片狀態
+    // 每日提醒卡片
     if (settings.reminderEnabled) {
       $('homeReminderTitle').textContent = `每日 ${settings.reminderTime} 練習提醒已開啟`;
-      $('homeReminderSub').textContent = '點擊可調整時間或加入手機鎖屏鬧鐘';
+      $('homeReminderSub').textContent = '點擊可調整時間或加入手機鎖屏必響鬧鐘';
       $('btnHomeSetupReminder').textContent = '調整';
     } else {
-      $('homeReminderTitle').textContent = '開啟每日 3 分鐘練習通知';
-      $('homeReminderSub').textContent = '自訂每天提醒時間，養成不間斷記憶習慣';
+      $('homeReminderTitle').textContent = '開啟每日練習通知提醒';
+      $('homeReminderSub').textContent = '每天固定時段跳通知，7 天穩穩記熟五十音';
       $('btnHomeSetupReminder').textContent = '設定';
     }
 
-    // Bento 智慧複習狀態
+    // 智慧複習紅點
     const dueBadge = $('dueBadgeCount');
     if (stats.dueCount > 0) {
       dueBadge.textContent = stats.dueCount;
@@ -965,11 +944,92 @@
     } else {
       dueBadge.classList.add('hidden');
       $('smartReviewSub').textContent = stats.learnedCount > 0
-        ? `已學 ${stats.learnedCount} 字 · 隨時抽考鞏固`
-        : '依遺忘曲線排程';
+        ? `已學 ${stats.learnedCount} 字 · 隨時鞏固`
+        : '艾賓浩斯到期排程';
     }
 
-    // 章節 iOS Segmented Control
+    // 切換「7 天破關計畫」與「38 堂微課程」
+    const isPlan7 = settings.homeMode !== 'lessons';
+    $('homePlanSwitch').querySelectorAll('[data-plan]').forEach(b => {
+      b.classList.toggle('active', b.dataset.plan === (isPlan7 ? 'plan7' : 'lessons'));
+    });
+    $('sevenDayContainer').classList.toggle('hidden', !isPlan7);
+    $('allLessonsContainer').classList.toggle('hidden', isPlan7);
+
+    if (isPlan7) {
+      renderSevenDayStack(daysStatus, activeDay);
+    } else {
+      renderAllLessonsList(state);
+    }
+  }
+
+  function renderSevenDayStack(daysStatus, activeDay) {
+    const box = $('sevenDayContainer');
+    box.innerHTML = '';
+
+    daysStatus.forEach(d => {
+      const card = document.createElement('div');
+      card.className = 'day-plan-card'
+        + (d.day === activeDay.day && !d.isDone ? ' is-active-day' : '')
+        + (d.isDone ? ' is-done-day' : '');
+
+      const wordsHtml = d.unlockWords.map(w =>
+        `<button class="day-word-chip" data-word-jp="${escapeHtml(w.jp)}" title="點選聽真人單字發音"><span lang="ja">${escapeHtml(w.jp)}</span><small>${escapeHtml(w.zh)}</small></button>`
+      ).join('');
+
+      const progLabel = d.isDone
+        ? '✓ 已完成'
+        : (d.specialMode ? '綜合實戰' : `進度 ${d.doneSub} / ${d.totalSub} 單元`);
+
+      card.innerHTML = `
+        <div class="day-card-top">
+          <span class="day-badge">${escapeHtml(d.badge)}</span>
+          <span class="day-prog-txt">${progLabel}</span>
+        </div>
+        <div class="day-card-title">${escapeHtml(d.title)}</div>
+        <p class="day-card-focus">${escapeHtml(d.focus)}</p>
+        <div class="day-words-strip">
+          <div class="day-words-head">🎯 透過單字反記憶（點單字直接聽音，不靠羅馬字！）</div>
+          <div class="day-word-chips">${wordsHtml}</div>
+        </div>
+        <div class="day-card-actions">
+          <button class="day-btn-main" data-act="start">${d.isDone ? '複習本日圖像課' : (d.specialMode ? '開始隨機抽考驗收' : `開始 Day ${d.day} 課程`)}</button>
+          <button class="day-btn-word" data-act="word-quiz">單字反記憶測驗</button>
+        </div>
+      `;
+
+      card.querySelectorAll('[data-word-jp]').forEach(wb => {
+        wb.addEventListener('click', () => window.KanaEngine.speak(wb.dataset.wordJp));
+      });
+      card.querySelector('[data-act="start"]').addEventListener('click', () => startDayPlanAction(d));
+      card.querySelector('[data-act="word-quiz"]').addEventListener('click', () => {
+        startWordReverseSession(d.day, `Day ${d.day} 單字反記憶驗收`);
+      });
+
+      box.appendChild(card);
+    });
+  }
+
+  function startDayPlanAction(dayObj) {
+    if (dayObj.specialMode === 'day5-blitz') {
+      // Day 5：平假名 46 字打散隨機測驗
+      const hiraPool = window.KanaEngine.getRandomFlashcardPool('hira-all', 14);
+      startQuizOnlySession(hiraPool, 'confusable', 'Day 5 平假名打散隨機總驗收', ['day5-blitz']);
+      return;
+    }
+    const state = window.KanaEngine.getState();
+    // 優先進入該天尚未完成的第 1 個子單元；若全完成則合併複習整天假名
+    const nextLid = dayObj.lessonIds.find(lid => !state.doneLessons.includes(lid));
+    if (nextLid && window.KanaDB.LESSON_BY_ID[nextLid]) {
+      startGuidedLesson(window.KanaDB.LESSON_BY_ID[nextLid]);
+    } else {
+      const combinedChars = dayObj.lessonIds.flatMap(lid => window.KanaDB.LESSON_BY_ID[lid].chars);
+      startGuidedMultiLesson(dayObj.lessonIds, `${dayObj.badge} · ${dayObj.title}`, combinedChars, dayObj.focus);
+    }
+  }
+
+  function renderAllLessonsList(state) {
+    const nextLesson = window.KanaEngine.getNextRecommendedLesson();
     const chTabs = $('chapterTabs');
     chTabs.innerHTML = '';
     window.KanaDB.CHAPTERS.forEach((ch, idx) => {
@@ -987,7 +1047,6 @@
     const activeChapter = window.KanaDB.CHAPTERS[UI.selectedChapterIdx] || window.KanaDB.CHAPTERS[0];
     $('chapterSubtitle').textContent = activeChapter.subtitle;
 
-    // iOS Inset Grouped List 課程列表（整列皆可點擊進入學習，操作更直覺！）
     const listEl = $('lessonList');
     listEl.innerHTML = '';
     activeChapter.lessons.forEach((lesson) => {
@@ -1022,7 +1081,7 @@
 
       rowEl.addEventListener('click', (e) => {
         if (e.target.closest('[data-action="quiz"]')) {
-          startQuizOnlySession(lesson.chars, 'lesson', `${lesson.title} 測驗`, lesson.id);
+          startQuizOnlySession(lesson.chars, 'lesson', `${lesson.title} 測驗`, [lesson.id]);
           return;
         }
         startGuidedLesson(lesson);
@@ -1032,7 +1091,98 @@
     });
   }
 
-  // ==================== 易混淆雙胞胎特訓 ====================
+  // ==================== 隨機抽認翻面閃卡 (Flashcard Deck) ====================
+  function openFlashcardModal(poolMode = 'learned') {
+    window.KanaEngine.stopSpeech();
+    $('flashcardOverlay').classList.remove('hidden');
+    $('flashPoolTabs').querySelectorAll('[data-fpool]').forEach(b => {
+      b.classList.toggle('active', b.dataset.fpool === poolMode);
+    });
+    loadFlashDeck(poolMode);
+  }
+
+  function closeFlashcardModal() {
+    window.KanaEngine.stopSpeech();
+    $('flashcardOverlay').classList.add('hidden');
+    refreshAllViews();
+  }
+
+  function loadFlashDeck(poolMode) {
+    UI.flash.poolMode = poolMode;
+    UI.flash.deck = window.KanaEngine.getRandomFlashcardPool(poolMode, 15);
+    UI.flash.idx = 0;
+    window.KanaEngine.preloadLessonAudio(UI.flash.deck.slice(0, 6));
+    renderCurrentFlashcard();
+  }
+
+  function renderCurrentFlashcard() {
+    const f = UI.flash;
+    if (f.idx >= f.deck.length) {
+      window.KanaEngine.playTone('complete');
+      showToast('🎉 太棒了！本輪隨機抽認字卡全部通關！');
+      closeFlashcardModal();
+      return;
+    }
+
+    const item = f.deck[f.idx];
+    f.flipped = false;
+
+    const pct = Math.round(((f.idx + 1) / f.deck.length) * 100);
+    $('flashProgressBar').style.width = `${pct}%`;
+    $('flashStepLabel').textContent = `${f.idx + 1} / ${f.deck.length}`;
+
+    $('flashFrontView').classList.remove('hidden');
+    $('flashBackView').classList.add('hidden');
+    $('flashActionFront').classList.remove('hidden');
+    $('flashActionBack').classList.add('hidden');
+
+    $('flashFrontKana').textContent = item.kana;
+    $('flashFrontPicto').classList.add('hidden');
+    $('btnFlashPeekPicto').classList.remove('hidden');
+  }
+
+  function flipCurrentFlashcard() {
+    const f = UI.flash;
+    const item = f.deck[f.idx];
+    if (!item) return;
+    f.flipped = true;
+
+    $('flashFrontView').classList.add('hidden');
+    $('flashBackView').classList.remove('hidden');
+    $('flashActionFront').classList.add('hidden');
+    $('flashActionBack').classList.remove('hidden');
+
+    $('flashBackPicto').innerHTML = window.KanaPictographs.renderSVG(item, true);
+    $('flashBackKana').textContent = item.kana;
+    $('flashBackRomaji').textContent = item.romaji;
+    $('flashBackHook').textContent = item.mnemo ? item.mnemo[0] : (item.lore ? `漢字來源：${item.lore[0]}` : `對應：${item.pair}`);
+    $('flashBackWord').innerHTML = formatWordHighlight(item);
+    $('flashBackStory').innerHTML = item.mnemo
+      ? `${escapeHtml(item.mnemo[1])}${item.lore ? `<br><small style="color:var(--sys-label-2)">字源：源自漢字「${escapeHtml(item.lore[0])}」— ${escapeHtml(item.lore[1])}</small>` : ''}`
+      : (item.lore ? `源自漢字「${escapeHtml(item.lore[0])}」：${escapeHtml(item.lore[1])}` : '結合單字發音一起記最牢固！');
+
+    window.KanaEngine.speakItem(item, true);
+  }
+
+  function answerFlashcard(isGood) {
+    const f = UI.flash;
+    const item = f.deck[f.idx];
+    if (!item) return;
+
+    window.KanaEngine.recordAnswer(item.id, isGood);
+    window.KanaEngine.playTone(isGood ? 'correct' : 'wrong');
+
+    if (!isGood) {
+      // 有點卡：排入 3 張後再次抽考，確保當場記熟
+      const insertAt = Math.min(f.deck.length, f.idx + 4);
+      f.deck.splice(insertAt, 0, item);
+    }
+
+    f.idx++;
+    renderCurrentFlashcard();
+  }
+
+  // ==================== 易混淆特訓與單字反記憶實戰 ====================
   function startConfusableBlitz() {
     const state = window.KanaEngine.getState();
     let pool = window.KanaDB.ITEMS.filter(it => it.confusables.length > 0 && state.cards[it.id]);
@@ -1040,10 +1190,38 @@
       const classicKanas = ['あ', 'お', 'き', 'さ', 'ち', 'は', 'ほ', 'ま', 'る', 'ろ', 'ぬ', 'め', 'シ', 'ツ', 'ソ', 'ン'];
       pool = classicKanas.map(k => window.KanaDB.BY_KANA[k]).filter(Boolean);
     }
-    startQuizOnlySession(pool, 'confusable', '易混淆特訓');
+    startQuizOnlySession(pool, 'confusable', '易混淆雙胞胎對決');
   }
 
-  // ==================== 全螢幕微課程與主動提取引擎 ====================
+  function startWordReverseSession(filterMode, title) {
+    clearAutoNextTimer();
+    const deck = window.KanaEngine.buildWordReverseDeck(filterMode, 10);
+    window.KanaEngine.preloadLessonAudio(deck.map(d => d.target));
+
+    UI.session = {
+      mode: 'word-reverse',
+      lessonIds: [],
+      lesson: null,
+      title,
+      phase: 'quiz',
+      learnChars: [],
+      questions: deck,
+      qIdx: 0,
+      correctFirstTry: 0,
+      totalInitialQuestions: deck.length,
+      combo: 0,
+      answeredCurrent: false
+    };
+
+    $('sessionOverlay').classList.remove('hidden');
+    $('sessionLearnBody').classList.add('hidden');
+    $('sessionResultBody').classList.add('hidden');
+    $('sessionQuizBody').classList.remove('hidden');
+
+    renderCurrentQuizQuestion();
+  }
+
+  // ==================== 全螢幕圖像記憶微課程 ====================
   function clearAutoNextTimer() {
     if (autoNextTimer) {
       clearTimeout(autoNextTimer);
@@ -1052,15 +1230,21 @@
   }
 
   function startGuidedLesson(lesson) {
+    startGuidedMultiLesson([lesson.id], lesson.title, lesson.chars, lesson.tip);
+  }
+
+  function startGuidedMultiLesson(lessonIds, title, chars, tipText) {
     clearAutoNextTimer();
-    window.KanaEngine.preloadLessonAudio(lesson.chars);
+    window.KanaEngine.preloadLessonAudio(chars);
 
     UI.session = {
       mode: 'lesson',
-      lesson,
-      title: lesson.title,
+      lessonIds,
+      lesson: lessonIds[0] ? window.KanaDB.LESSON_BY_ID[lessonIds[0]] : null,
+      tipText: tipText || null,
+      title,
       phase: 'learn',
-      learnChars: lesson.chars,
+      learnChars: chars,
       learnIdx: 0,
       questions: [],
       qIdx: 0,
@@ -1078,13 +1262,14 @@
     renderLearnStep();
   }
 
-  function startQuizOnlySession(items, quizMode, title, lessonId = null) {
+  function startQuizOnlySession(items, quizMode, title, lessonIds = []) {
     clearAutoNextTimer();
     window.KanaEngine.preloadLessonAudio(items);
 
     UI.session = {
       mode: quizMode,
-      lesson: lessonId ? window.KanaDB.LESSON_BY_ID[lessonId] : null,
+      lessonIds: Array.isArray(lessonIds) ? lessonIds : (lessonIds ? [lessonIds] : []),
+      lesson: null,
       title,
       phase: 'quiz',
       learnChars: items,
@@ -1106,13 +1291,30 @@
   function closeSessionOverlay() {
     clearAutoNextTimer();
     window.KanaEngine.stopSpeech();
-    if (UI.session && UI.session.phase !== 'result') {
-      persistContinuitySnapshot();
-    }
+    if (UI.session && UI.session.phase !== 'result') persistContinuitySnapshot();
     UI.session = null;
     $('sessionOverlay').classList.add('hidden');
     refreshAllViews();
     loadWritePool(UI.writePoolType);
+  }
+
+  function renderLearnPictograph(item) {
+    const overlayOn = window.KanaEngine.getSettings().pictoOverlay !== false;
+    $('encodePictoBox').innerHTML = window.KanaPictographs.renderSVG(item, overlayOn);
+    const hasCustom = window.KanaPictographs.hasCustomOverlay(item);
+    $('pictoOverlayLabel').textContent = hasCustom
+      ? (overlayOn ? '點圖切換：字形重疊 開' : '點圖切換：純看插畫')
+      : '結構視覺記憶卡';
+  }
+
+  function setLearnBlindMode(isBlind) {
+    UI.learnBlindMode = isBlind;
+    $('btnLearnModeTrace').classList.toggle('active', !isBlind);
+    $('btnLearnModeBlind').classList.toggle('active', isBlind);
+    learnPad.clear();
+    learnPad.setGhost(!isBlind);
+    $('learnTraceVerdict').classList.add('hidden');
+    if (isBlind) showToast('遮字默寫模式：邊在心裡唸發音、邊憑記憶寫出來！');
   }
 
   function renderLearnStep() {
@@ -1127,47 +1329,65 @@
     $('sessionProgressBar').style.width = `${pct}%`;
     $('sessionStepLabel').textContent = `${s.learnIdx + 1} / ${s.learnChars.length}`;
 
-    if (s.learnIdx === 0 && s.lesson && s.lesson.tip) {
-      $('lessonTipBanner').textContent = s.lesson.tip;
+    const tipToShow = s.tipText || (s.lesson && s.lesson.tip);
+    if (s.learnIdx === 0 && tipToShow) {
+      $('lessonTipBanner').textContent = tipToShow;
       $('lessonTipBanner').classList.remove('hidden');
     } else {
       $('lessonTipBanner').classList.add('hidden');
     }
 
+    // 渲染左半「彩色圖像諧音插畫」
+    renderLearnPictograph(item);
+
+    // 渲染右半假名與漢字來源
     $('encodeKana').textContent = item.kana;
     $('encodeRomaji').textContent = item.romaji;
 
     const originLabelEl = $('encodeEtymBox').querySelector('.origin-label');
     if (item.lore) {
       $('encodeKanji').textContent = item.lore[0];
-      if (originLabelEl) originLabelEl.textContent = item.script === 'h' ? '漢字草書來源' : '漢字偏旁來源';
+      if (originLabelEl) originLabelEl.textContent = item.script === 'h' ? '漢字草書演化' : '漢字偏旁借字';
     } else {
       $('encodeKanji').textContent = item.pair;
       if (originLabelEl) originLabelEl.textContent = '對應平片假名';
     }
     $('encodePairTag').textContent = item.script === 'h' ? `片假名 ${item.pair}` : `平假名 ${item.pair}`;
 
+    // 王可樂風格圖像諧音金句卡
+    if (item.mnemo) {
+      $('encodeHarmonicBox').classList.remove('hidden');
+      $('encodeHarmonicHook').textContent = `💡 圖像諧音：${item.mnemo[0]}`;
+      $('encodeHarmonicStory').textContent = item.mnemo[1];
+    } else if (item.set === 'daku') {
+      $('encodeHarmonicBox').classList.remove('hidden');
+      $('encodeHarmonicHook').textContent = `💡 免背新字形：加點變音 (${item.romaji})`;
+      $('encodeHarmonicStory').textContent = '清音右上加兩點「゛」或小圈「゜」，直接沿用原本清音字形！';
+    } else {
+      $('encodeHarmonicBox').classList.remove('hidden');
+      $('encodeHarmonicHook').textContent = `💡 單拍合成拗音：${item.kana} (${item.romaji})`;
+      $('encodeHarmonicStory').textContent = 'い段假名＋縮小一半的 ゃ/ゅ/ょ，一口氣連成單一拍發音！';
+    }
+
     $('encodeWordDisplay').innerHTML = formatWordHighlight(item);
     $('learnTraceVerdict').classList.add('hidden');
 
     let cuesHtml = '';
     if (item.lore) {
-      cuesHtml += `<div class="cue-row"><span class="cue-tag">漢字字源</span><span>${escapeHtml(item.lore[1])}</span></div>`;
-    } else if (item.set === 'daku') {
-      cuesHtml += `<div class="cue-row"><span class="cue-tag">發音規則</span><span>清音右上加濁點「゛」或半濁點「゜」，字形無須重背。</span></div>`;
-    } else {
-      cuesHtml += `<div class="cue-row"><span class="cue-tag">拼音規則</span><span>い段假名結合小字 ゃ / ゅ / ょ 拼為單一音節。</span></div>`;
+      cuesHtml += `<div class="cue-row"><span class="cue-tag">字源脈絡</span><span>${escapeHtml(item.lore[1])}</span></div>`;
     }
-
     if (item.contrastTip) {
-      cuesHtml += `<div class="cue-row warn"><span class="cue-tag">易混辨析</span><span>${escapeHtml(item.contrastTip)}</span></div>`;
-    } else if (item.mnemo) {
-      cuesHtml += `<div class="cue-row"><span class="cue-tag">視覺聯想</span><span>${escapeHtml(item.mnemo[1])}</span></div>`;
+      cuesHtml += `<div class="cue-row warn"><span class="cue-tag">防混關鍵</span><span>${escapeHtml(item.contrastTip)}</span></div>`;
     }
     $('encodeCues').innerHTML = cuesHtml;
 
     $('btnLearnPrev').disabled = s.learnIdx === 0;
-    $('btnLearnNext').textContent = s.learnIdx === s.learnChars.length - 1 ? '進入測驗 →' : '下一個 →';
+    $('btnLearnNext').textContent = s.learnIdx === s.learnChars.length - 1 ? '進入隨機抽考 →' : '下一個 →';
+
+    // 預設每字先從「① 描寫邊唸」開始
+    UI.learnBlindMode = false;
+    $('btnLearnModeTrace').classList.add('active');
+    $('btnLearnModeBlind').classList.remove('active');
 
     persistContinuitySnapshot();
 
@@ -1195,22 +1415,28 @@
 
     if (res.empty) {
       fb.classList.add('hidden');
-      showToast('請先用手指在格線中描寫假名');
+      showToast('請先用手指在格線中寫出假名');
       return;
     }
 
     if (res.passed) {
       window.KanaEngine.playTone('correct');
       fb.classList.add('ok');
-      fb.textContent = `筆跡結構準確（契合度 ${res.scorePct}% · 共 ${res.strokeCount} 畫）`;
+      if (!UI.learnBlindMode) {
+        fb.innerHTML = `✓ 描寫準確（契合度 ${res.scorePct}%）！試試點上方<strong>「② 遮字默寫」</strong>挑戰不看底字寫一次！`;
+      } else {
+        window.KanaEngine.recordAnswer(item.id, true);
+        fb.textContent = `🎉 默寫成功（契合度 ${res.scorePct}%）！手眼腦肌肉記憶已建立！`;
+      }
     } else {
       window.KanaEngine.playTone('wrong');
+      learnPad.setGhost(true);
       fb.classList.add('retry');
-      fb.textContent = `位置略偏，可參考藍色底字再描一次（契合度 ${res.scorePct}%）`;
+      fb.textContent = `位置略偏（契合度 ${res.scorePct}%），已顯示藍色底字供對照再寫一次`;
     }
   }
 
-  // ==================== 階段 B：極致順暢主動提取測驗 ====================
+  // ==================== 階段 B：科學提取測驗與單字反記憶實戰 ====================
   function beginQuizPhase(items, deckMode) {
     const s = UI.session;
     if (!s) return;
@@ -1251,7 +1477,6 @@
     $('quizFeedbackDrawer').classList.add('hidden');
     $('quizQuickOkBar').classList.add('hidden');
     $('quizHintBox').classList.add('hidden');
-    $('btnQuizHint').classList.remove('hidden');
 
     if (s.combo >= 2) {
       $('quizComboPill').textContent = `連續答對 ${s.combo}`;
@@ -1261,48 +1486,71 @@
     }
 
     const stim = $('quizStimulusCard');
+    const grid = $('quizChoicesGrid');
+    grid.innerHTML = '';
+
+    // 專屬模式：無羅馬字真實單字／日本菜單反記憶
+    if (s.mode === 'word-reverse') {
+      $('btnQuizHint').classList.add('hidden');
+      $('quizTypeBadge').textContent = q.target.isMenu ? '日本餐廳菜單實戰 · 無羅馬字認讀' : '透過單字反記憶 · 無羅馬字認讀';
+      stim.innerHTML = `
+        <div class="q-instruction">不看羅馬拼音，試著唸出這個日文單字並選出意思</div>
+        <div class="q-word-box" lang="ja">${escapeHtml(q.target.jp)}</div>
+        <button class="ios-pill-btn" id="btnWordReverseListen" style="margin-top: 8px;">🔊 聽真人發音提示</button>
+      `;
+      stim.querySelector('#btnWordReverseListen').addEventListener('click', () => {
+        window.KanaEngine.speak(q.target.jp);
+      });
+
+      q.choices.forEach(choice => {
+        const btn = document.createElement('button');
+        btn.className = 'choice-tile romaji-choice';
+        btn.textContent = choice.zh;
+        btn.addEventListener('click', () => handleWordReverseSelect(choice, btn));
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    $('btnQuizHint').classList.remove('hidden');
     const item = q.item;
 
-    if (q.type === 'kana-to-romaji') {
-      $('quizTypeBadge').textContent = q.retried ? '錯題重測 · 看字辨音' : '視覺提取 · 看字辨音';
+    if (q.type === 'audio-to-kana') {
+      const wordClue = item.word && item.word[2] ? `單字線索：${escapeHtml(item.word[2])}` : '點選按鈕可重播發音';
+      $('quizTypeBadge').textContent = q.retried ? '錯題重測 · 聽音直覺選字' : '擺脫羅馬字 · 聽真人發音選假名';
       stim.innerHTML = `
-        <div class="q-instruction">選出這個假名的羅馬拼音</div>
-        <div class="q-giant-kana" lang="ja">${escapeHtml(item.kana)}</div>
-      `;
-    } else if (q.type === 'romaji-to-kana') {
-      const scriptName = item.script === 'h' ? '平假名' : '片假名';
-      $('quizTypeBadge').textContent = q.retried ? '錯題重測 · 辨識字形' : '逆向提取 · 選出正確字形';
-      stim.innerHTML = `
-        <div class="q-instruction">選出發音為下列拼音的${scriptName}</div>
-        <div class="q-giant-romaji">${escapeHtml(item.romaji)}</div>
-      `;
-    } else if (q.type === 'audio-to-kana') {
-      const wordClue = item.word && item.word[2] ? `詞彙線索：${escapeHtml(item.word[2])}（${escapeHtml(item.word[1])}）` : '點選按鈕可重播發音';
-      $('quizTypeBadge').textContent = '聽覺錨點 · 聽音辨字';
-      stim.innerHTML = `
-        <div class="q-instruction">聆聽日語發音，選出對應假名</div>
+        <div class="q-instruction">聽日語發音，直接反射選出假名</div>
         <button class="q-audio-btn" id="btnStimAudioReplay" aria-label="重播發音">${ICON_SPEAKER_LG}</button>
         <div class="q-word-sub">${wordClue}</div>
       `;
-      stim.querySelector('#btnStimAudioReplay').addEventListener('click', () => {
-        window.KanaEngine.speakItem(item, true);
-      });
+      stim.querySelector('#btnStimAudioReplay').addEventListener('click', () => window.KanaEngine.speakItem(item, true));
       setTimeout(() => window.KanaEngine.speakItem(item, true), 110);
     } else if (q.type === 'word-fill') {
-      const [, rom, zh] = item.word;
-      $('quizTypeBadge').textContent = '語境提取 · 單字填空';
+      const [, , zh] = item.word;
+      $('quizTypeBadge').textContent = '單字反記憶 · 聽單字補齊假名';
       stim.innerHTML = `
-        <div class="q-instruction">選出缺少的假名完成單字</div>
+        <div class="q-instruction">聽發音，選出缺少的假名完成「${escapeHtml(zh)}」</div>
         <div class="q-word-box" lang="ja">${escapeHtml(q.wordMasked)}</div>
-        <div class="q-word-sub">${escapeHtml(rom)} · ${escapeHtml(zh)}</div>
+        <button class="ios-pill-btn" id="btnWordFillReplay" style="margin-top:6px;">🔊 重聽單字</button>
       `;
+      stim.querySelector('#btnWordFillReplay').addEventListener('click', () => window.KanaEngine.speakWordOnly(item));
       setTimeout(() => window.KanaEngine.speakWordOnly(item), 110);
+    } else if (q.type === 'pair-match') {
+      const targetScriptName = item.script === 'h' ? '平假名' : '片假名';
+      $('quizTypeBadge').textContent = '平片假名配對 · 同音轉換';
+      stim.innerHTML = `
+        <div class="q-instruction">選出與下列假名發音相同的「${targetScriptName}」</div>
+        <div class="q-giant-kana" lang="ja">${escapeHtml(item.pair)}</div>
+      `;
+    } else {
+      $('quizTypeBadge').textContent = q.retried ? '錯題重測 · 看字反應讀音' : '隨機抽認 · 看字反應讀音';
+      stim.innerHTML = `
+        <div class="q-instruction">看到這個假名，立刻選出它的發音</div>
+        <div class="q-giant-kana" lang="ja">${escapeHtml(item.kana)}</div>
+      `;
     }
 
-    const grid = $('quizChoicesGrid');
-    grid.innerHTML = '';
     const showRomajiOnButton = q.type === 'kana-to-romaji';
-
     q.choices.forEach(choice => {
       const btn = document.createElement('button');
       btn.className = 'choice-tile' + (showRomajiOnButton ? ' romaji-choice' : '');
@@ -1317,20 +1565,77 @@
 
   function showQuizEtymologyHint() {
     const s = UI.session;
-    if (!s || !s.currentQuestion) return;
+    if (!s || !s.currentQuestion || !s.currentQuestion.item) return;
     const it = s.currentQuestion.item;
-    let hintText = '';
-    if (it.lore) {
-      hintText = `漢字字源：「${it.lore[0]}」— ${it.lore[1]}`;
-    } else if (it.mnemo) {
-      hintText = it.mnemo[1];
-    } else {
-      hintText = `對應平片假名：${it.pair}`;
-    }
     const box = $('quizHintBox');
-    box.textContent = hintText;
+    box.innerHTML = `
+      <div style="display:flex; align-items:center; gap:12px;">
+        <div style="width:76px; height:76px; flex-shrink:0;">${window.KanaPictographs.renderSVG(it, false)}</div>
+        <div>
+          <strong style="color:var(--harmonic-title);">${escapeHtml(it.mnemo ? it.mnemo[0] : (it.lore ? `漢字「${it.lore[0]}」` : it.pair))}</strong>
+          <div style="font-size:12.5px; margin-top:2px;">${escapeHtml(it.mnemo ? it.mnemo[1] : (it.lore ? it.lore[1] : ''))}</div>
+        </div>
+      </div>
+    `;
     box.classList.remove('hidden');
     $('btnQuizHint').classList.add('hidden');
+  }
+
+  function handleWordReverseSelect(chosenWord, btnEl) {
+    const s = UI.session;
+    if (!s || s.answeredCurrent) return;
+    s.answeredCurrent = true;
+
+    const q = s.currentQuestion;
+    const target = q.target;
+    const isCorrect = chosenWord.jp === target.jp;
+    const autoNext = window.KanaEngine.getSettings().autoAdvanceQuiz !== false;
+
+    Array.from($('quizChoicesGrid').children).forEach((b, idx) => {
+      const c = q.choices[idx];
+      if (c.jp === target.jp) b.classList.add('correct');
+      else if (b === btnEl && !isCorrect) b.classList.add('wrong');
+      b.disabled = true;
+    });
+
+    // 將單字中每個已收錄假名記錄一次提取練習
+    Array.from(target.jp).forEach(ch => {
+      const kItem = window.KanaDB.BY_KANA[ch];
+      if (kItem) window.KanaEngine.recordAnswer(kItem.id, isCorrect);
+    });
+
+    window.KanaEngine.playTone(isCorrect ? 'correct' : 'wrong');
+    setTimeout(() => window.KanaEngine.speak(target.jp), 100);
+
+    if (isCorrect) {
+      if (!q.retried) s.correctFirstTry++;
+      s.combo++;
+      if (autoNext) {
+        $('quizQuickOkText').textContent = `✓ 看懂了！ ${target.jp} (${target.rom}) ＝ ${target.zh}`;
+        $('quizQuickOkBar').classList.remove('hidden');
+        autoNextTimer = setTimeout(() => nextQuizStep(), 1200);
+      } else {
+        const drawer = $('quizFeedbackDrawer');
+        drawer.classList.remove('hidden', 'is-ok', 'is-bad');
+        drawer.classList.add('is-ok');
+        $('fbTitle').textContent = `✓ ${target.jp} ＝ ${target.zh}`;
+        $('fbDetail').textContent = `發音：${target.rom}`;
+      }
+    } else {
+      s.combo = 0;
+      const drawer = $('quizFeedbackDrawer');
+      drawer.classList.remove('hidden', 'is-ok', 'is-bad');
+      drawer.classList.add('is-bad');
+      $('fbTitle').textContent = `${target.jp} (${target.rom}) 是「${target.zh}」`;
+      const breakdown = Array.from(target.jp).map(ch => {
+        const ki = window.KanaDB.BY_KANA[ch];
+        return ki ? `${ch}(${ki.romaji})` : ch;
+      }).join(' ＋ ');
+      $('fbDetail').innerHTML = `逐字拆解：<strong>${escapeHtml(breakdown)}</strong>`;
+      if (!q.retried) {
+        s.questions.push({ ...q, choices: q.choices.slice().sort(() => Math.random() - 0.5), retried: true });
+      }
+    }
   }
 
   function handleChoiceSelect(chosenItem, btnEl) {
@@ -1359,34 +1664,23 @@
     if (isCorrect) {
       if (!q.retried) s.correctFirstTry++;
       s.combo++;
-
       if (autoNext) {
-        // 順暢流模式：答對立即播放輕快單音，顯示綠色確認膠囊並在 1.05 秒後自動滑入下一題
         setTimeout(() => window.KanaEngine.speakKanaOnly(target), 80);
-        const wordBrief = target.word && target.word[0] ? ` · ${target.word[0]}（${target.word[2]}）` : '';
-        $('quizQuickOkText').textContent = `✓ 正確！ ${target.kana} (${target.romaji})${wordBrief}`;
+        const hookTxt = target.mnemo ? ` · ${target.mnemo[0]}` : '';
+        $('quizQuickOkText').textContent = `✓ 正確！ ${target.kana} (${target.romaji})${hookTxt}`;
         $('quizQuickOkBar').classList.remove('hidden');
-        autoNextTimer = setTimeout(() => {
-          nextQuizStep();
-        }, 1050);
+        autoNextTimer = setTimeout(() => nextQuizStep(), 1080);
       } else {
         setTimeout(() => window.KanaEngine.speakItem(target, true), 120);
         const drawer = $('quizFeedbackDrawer');
         drawer.classList.remove('hidden', 'is-ok', 'is-bad');
         drawer.classList.add('is-ok');
         $('fbTitle').textContent = `正確 · ${target.kana} (${target.romaji})`;
-        let detail = formatWordHighlight(target);
-        if (target.lore) {
-          detail += `<br>漢字字源：<strong>${escapeHtml(target.lore[0])}</strong>（${escapeHtml(target.lore[1])}）`;
-        }
-        $('fbDetail').innerHTML = detail;
-        $('btnQuizContinue').textContent = '繼續';
+        $('fbDetail').innerHTML = formatWordHighlight(target);
       }
     } else {
-      // 答錯時一定自動停下來，完整播放「假名 ⋯ 單字」並展開對比記憶卡
       s.combo = 0;
-      setTimeout(() => window.KanaEngine.speakItem(target, true), 150);
-
+      setTimeout(() => window.KanaEngine.speakItem(target, true), 140);
       const drawer = $('quizFeedbackDrawer');
       drawer.classList.remove('hidden', 'is-ok', 'is-bad');
       drawer.classList.add('is-bad');
@@ -1395,21 +1689,21 @@
         : `${chosenItem.kana}（${chosenItem.romaji}）`;
       $('fbTitle').textContent = `正解為「${target.kana} (${target.romaji})」`;
 
-      let fixHtml = `剛才選了 <strong>${escapeHtml(wrongLabel)}</strong>。<br>`;
-      if (target.contrastTip) {
-        fixHtml += `<strong>辨析關鍵：</strong>${escapeHtml(target.contrastTip)}`;
-      } else if (target.lore) {
-        fixHtml += `<strong>字源記憶：</strong>源自「${escapeHtml(target.lore[0])}」— ${escapeHtml(target.lore[1])}`;
-      }
+      let fixHtml = `
+        <div style="display:flex; align-items:center; gap:11px; margin-top:4px;">
+          <div style="width:72px; height:72px; flex-shrink:0;">${window.KanaPictographs.renderSVG(target, true)}</div>
+          <div>
+            <div>剛才選了 <strong>${escapeHtml(wrongLabel)}</strong></div>
+            ${target.mnemo ? `<div style="color:var(--harmonic-title); font-weight:700;">💡 ${escapeHtml(target.mnemo[0])}</div>` : ''}
+            <div style="font-size:12.5px;">${escapeHtml(target.contrastTip || (target.mnemo ? target.mnemo[1] : ''))}</div>
+          </div>
+        </div>
+      `;
       $('fbDetail').innerHTML = fixHtml;
-      $('btnQuizContinue').textContent = '記住了，繼續';
+      $('btnQuizContinue').textContent = '記住畫面了，繼續';
 
       if (!q.retried) {
-        s.questions.push({
-          ...q,
-          choices: q.choices.slice().sort(() => Math.random() - 0.5),
-          retried: true
-        });
+        s.questions.push({ ...q, choices: q.choices.slice().sort(() => Math.random() - 0.5), retried: true });
       }
     }
 
@@ -1433,7 +1727,9 @@
     s.phase = 'result';
 
     window.KanaEngine.clearContinuitySession();
-    if (s.lesson) {
+    if (Array.isArray(s.lessonIds) && s.lessonIds.length) {
+      s.lessonIds.forEach(lid => window.KanaEngine.markLessonComplete(lid));
+    } else if (s.lesson) {
       window.KanaEngine.markLessonComplete(s.lesson.id);
     }
     window.KanaEngine.playTone('complete');
@@ -1449,26 +1745,62 @@
       : 100;
 
     $('resultEmoji').innerHTML = ICON_CHECK_LG;
-    $('resultHeadline').textContent = s.lesson ? `完成「${s.lesson.title}」` : `完成「${s.title}」`;
-    $('resultSubtitle').textContent = '進度已自動儲存並排入艾賓浩斯長期記憶複習';
+    $('resultHeadline').textContent = `完成「${s.title}」`;
+    $('resultSubtitle').textContent = '圖像記憶與測驗紀錄已寫入艾賓浩斯長期排程';
     $('resAccVal').textContent = `${acc}%`;
 
-    const uniqueItems = Array.from(new Set(s.learnChars));
-    $('resCountVal').textContent = `${uniqueItems.length} 字`;
-
-    $('resultCharsList').innerHTML = uniqueItems.map(it => {
-      const c = window.KanaEngine.getCard(it.id);
-      const lv = c ? c.level : 1;
-      return `<span class="char-chip" lang="ja">${escapeHtml(it.kana)}<small>Lv.${lv}</small></span>`;
-    }).join('');
+    if (s.mode === 'word-reverse') {
+      $('resCountVal').textContent = `${s.totalInitialQuestions} 詞`;
+      $('resultCharsList').innerHTML = s.questions
+        .filter(q => !q.retried)
+        .map(q => `<span class="char-chip" lang="ja">${escapeHtml(q.target.jp)}<small>${escapeHtml(q.target.zh)}</small></span>`)
+        .join('');
+    } else {
+      const uniqueItems = Array.from(new Set(s.learnChars));
+      $('resCountVal').textContent = `${uniqueItems.length} 字`;
+      $('resultCharsList').innerHTML = uniqueItems.map(it => {
+        const c = window.KanaEngine.getCard(it.id);
+        const lv = c ? c.level : 1;
+        return `<span class="char-chip" lang="ja">${escapeHtml(it.kana)}<small>Lv.${lv}</small></span>`;
+      }).join('');
+    }
   }
 
-  // ==================== TAB 2：互動式五十音發音板（支援整行連播跟讀） ====================
+  // ==================== TAB 2：五十音圖＋遮拼音自測＋促音長音專區 ====================
   function renderGojuonChart() {
     const container = $('gojuonGrid');
+    container.innerHTML = '';
+
+    // 促音 (っ/ッ) 與長音 (ー) 專區（NativeCamp 2.5 完整收錄）
+    if (UI.chartSet === 'rules') {
+      $('chartLegendBar').classList.add('hidden');
+      window.KanaDB.SPECIAL_RULES.forEach(rule => {
+        const card = document.createElement('div');
+        card.className = 'rule-card';
+        const exHtml = rule.examples.map(ex => `
+          <button class="rule-ex-btn" data-rule-jp="${escapeHtml(ex.jp)}">
+            <strong lang="ja">🔊 ${escapeHtml(ex.jp)}</strong>
+            <span>${escapeHtml(ex.rom)} · ${escapeHtml(ex.zh)}</span>
+          </button>
+        `).join('');
+        card.innerHTML = `
+          <span class="rule-symbol-badge" lang="ja">${escapeHtml(rule.symbol)}</span>
+          <div class="rule-title">${escapeHtml(rule.title)}</div>
+          <p class="rule-desc">${escapeHtml(rule.desc)}</p>
+          <div class="rule-ex-grid">${exHtml}</div>
+        `;
+        card.querySelectorAll('[data-rule-jp]').forEach(b => {
+          b.addEventListener('click', () => window.KanaEngine.speak(b.dataset.ruleJp));
+        });
+        container.appendChild(card);
+      });
+      return;
+    }
+
+    $('chartLegendBar').classList.remove('hidden');
     const rows = window.KanaDB.ROWS[UI.chartSet];
     const isYoon = UI.chartSet === 'yoon';
-    container.innerHTML = '';
+    container.classList.toggle('mask-romaji', !!window.KanaEngine.getSettings().hideChartRomaji);
 
     rows.forEach(([rowLabel, cells]) => {
       const rowBlock = document.createElement('div');
@@ -1561,19 +1893,27 @@
     box.innerHTML = `
       <div style="padding-right: 36px; margin-bottom: 6px;">
         <span class="ios-eyebrow">${escapeHtml(lvLabel)}</span>
-        <div style="font-size: 13px; color: var(--sys-label-2);">對應平片假名：<strong lang="ja">${escapeHtml(item.pair)}</strong>（點字框聽單音）</div>
+        <div style="font-size: 13px; color: var(--sys-label-2);">對應平片假名：<strong lang="ja">${escapeHtml(item.pair)}</strong></div>
       </div>
 
       <div class="sheet-font-compare">
+        <div style="width:112px; height:112px;">${window.KanaPictographs.renderSVG(item, true)}</div>
         <button class="font-box" data-speak-kana="1">
-          <span class="f-label">黑體（介面／招牌）</span>
+          <span class="f-label">黑體（招牌）</span>
           <span class="f-gothic" lang="ja">${escapeHtml(item.kana)}</span>
         </button>
         <button class="font-box" data-speak-kana="1">
-          <span class="f-label">明體（書籍／菜單）</span>
+          <span class="f-label">明體（菜單）</span>
           <span class="f-mincho" lang="ja">${escapeHtml(item.kana)}</span>
         </button>
       </div>
+
+      ${item.mnemo ? `
+        <div class="harmonic-mnemo-box">
+          <div class="harmonic-hook">💡 圖像諧音：${escapeHtml(item.mnemo[0])}</div>
+          <div class="harmonic-story">${escapeHtml(item.mnemo[1])}</div>
+        </div>
+      ` : ''}
 
       <div class="audio-split-bar" style="margin-bottom: 12px;">
         <button class="ios-audio-main" id="btnSheetWordOnly" title="單獨聽單字發音">
@@ -1587,12 +1927,11 @@
 
       <div class="ios-spec-list">
         ${item.lore ? `<div class="cue-row"><span class="cue-tag">漢字字源</span><span>源自「<strong>${escapeHtml(item.lore[0])}</strong>」：${escapeHtml(item.lore[1])}</span></div>` : ''}
-        ${item.mnemo ? `<div class="cue-row"><span class="cue-tag">視覺聯想</span><span>${escapeHtml(item.mnemo[1])}</span></div>` : ''}
       </div>
       ${confHtml}
 
       <button class="ios-btn-primary" id="btnSheetGoWrite">
-        前往大畫布手寫「${escapeHtml(item.kana)}」
+        前往手寫練習描寫 → 默寫「${escapeHtml(item.kana)}」
       </button>
     `;
 
@@ -1626,12 +1965,13 @@
     $('detailSheetBackdrop').classList.add('hidden');
   }
 
-  // ==================== TAB 3：滿版手寫工作坊與離線筆跡辨識 ====================
+  // ==================== TAB 3：手寫工作坊（① 描寫 → ② 默寫 → ③ 核對） ====================
   function loadWritePool(poolType) {
     UI.writePoolType = poolType;
     if (poolType === 'current') {
-      const lesson = window.KanaEngine.getNextRecommendedLesson();
-      UI.writeList = lesson.chars.slice();
+      const activeDay = window.KanaEngine.getActiveSevenDayItem();
+      const chars = activeDay.lessonIds.flatMap(lid => (window.KanaDB.LESSON_BY_ID[lid] ? window.KanaDB.LESSON_BY_ID[lid].chars : []));
+      UI.writeList = chars.length ? chars : window.KanaEngine.getNextRecommendedLesson().chars.slice();
     } else if (poolType === 'h-base') {
       UI.writeList = window.KanaDB.ITEMS.filter(it => it.script === 'h' && it.set === 'base');
     } else if (poolType === 'k-base') {
@@ -1649,6 +1989,7 @@
     UI.writeBlindMode = isBlind;
     $('btnModeTrace').classList.toggle('active', !isBlind);
     $('btnModeBlind').classList.toggle('active', isBlind);
+    dojoPad.clear();
     dojoPad.setGhost(!isBlind);
     $('dojoVerdict').classList.add('hidden');
   }
@@ -1660,7 +2001,7 @@
     $('writeWordInfo').textContent = item.word && item.word[0]
       ? `${item.word[0]} · ${item.word[2]}`
       : (item.script === 'h' ? '平假名' : '片假名');
-    $('dojoEtymHint').textContent = item.lore ? `字源：${item.lore[0]}` : `對應：${item.pair}`;
+    $('dojoEtymHint').textContent = item.mnemo ? `口訣：${item.mnemo[0]}` : (item.lore ? `字源：${item.lore[0]}` : `對應：${item.pair}`);
     $('writePosText').textContent = `${UI.writeIdx + 1} / ${UI.writeList.length}`;
     $('dojoVerdict').classList.add('hidden');
 
@@ -1682,7 +2023,7 @@
     }
 
     const strokeNote = (res.expectedStrokes && res.strokeCount !== res.expectedStrokes)
-      ? `（標準筆畫為 ${res.expectedStrokes} 畫，目前為 ${res.strokeCount} 畫）`
+      ? `（標準筆順為 ${res.expectedStrokes} 畫，目前為 ${res.strokeCount} 畫）`
       : `（${res.strokeCount} 畫筆順吻合）`;
 
     if (res.passed) {
@@ -1691,16 +2032,33 @@
       setTimeout(() => window.KanaEngine.speakItem(item, true), 140);
       dojoPad.setGhost(true);
       box.classList.add('ok');
-      box.innerHTML = `
-        <div><strong>字形結構契合度 ${res.scorePct}%</strong> ${escapeHtml(strokeNote)}</div>
-        <div style="margin-top: 8px;">
-          <button class="ios-text-btn" id="btnVerdictNext">繼續練習下一字 →</button>
-        </div>
-      `;
-      box.querySelector('#btnVerdictNext').addEventListener('click', () => {
-        UI.writeIdx = (UI.writeIdx + 1) % UI.writeList.length;
-        renderDojoCurrent();
-      });
+
+      if (!UI.writeBlindMode) {
+        box.innerHTML = `
+          <div><strong>✓ 描寫通過（契合度 ${res.scorePct}%）</strong> ${escapeHtml(strokeNote)}</div>
+          <div style="margin-top: 8px; display: flex; gap: 14px;">
+            <button class="ios-text-btn" id="btnSwitchToBlindNow">進階挑戰：遮住底字默寫 1 次 →</button>
+            <button class="ios-text-btn muted" id="btnVerdictNext">下一字</button>
+          </div>
+        `;
+        box.querySelector('#btnSwitchToBlindNow').addEventListener('click', () => setWriteBlindMode(true));
+        box.querySelector('#btnVerdictNext').addEventListener('click', () => {
+          UI.writeIdx = (UI.writeIdx + 1) % UI.writeList.length;
+          renderDojoCurrent();
+        });
+      } else {
+        box.innerHTML = `
+          <div><strong>🎉 默寫核對成功（契合度 ${res.scorePct}%）！</strong> ${escapeHtml(strokeNote)}</div>
+          <div style="margin-top: 8px;">
+            <button class="ios-text-btn" id="btnVerdictNext">太強了！繼續下一字 →</button>
+          </div>
+        `;
+        box.querySelector('#btnVerdictNext').addEventListener('click', () => {
+          setWriteBlindMode(false);
+          UI.writeIdx = (UI.writeIdx + 1) % UI.writeList.length;
+          renderDojoCurrent();
+        });
+      }
     } else {
       window.KanaEngine.playTone('wrong');
       dojoPad.setGhost(true);
@@ -1710,7 +2068,6 @@
         ? `筆跡較接近「<strong lang="ja">${escapeHtml(res.best.item.kana)} (${escapeHtml(res.best.item.romaji)})</strong>」`
         : '字形比例稍微偏移';
       const tip = item.contrastTip ? `<div style="margin-top: 4px;">提示：${escapeHtml(item.contrastTip)}</div>` : '';
-
       const candsHtml = res.top3.map(r =>
         `<span class="cand-pill" lang="ja">${escapeHtml(r.item.kana)} ${Math.round(Math.min(99, r.score * 124))}%</span>`
       ).join('');
@@ -1738,7 +2095,7 @@
     }
   }
 
-  // ==================== TAB 4：記憶穩定度、每日提醒與跨裝置同步 ====================
+  // ==================== TAB 4：進度統計 ====================
   function renderStatsView() {
     const stats = window.KanaEngine.getOverviewStats();
     const settings = window.KanaEngine.getSettings();

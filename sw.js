@@ -1,12 +1,13 @@
-const CACHE_NAME = 'kana-science-v60';
+const CACHE_NAME = 'kana-science-v70';
 const ASSETS = [
   './',
   './index.html',
-  './css/style.css?v=6.0',
-  './js/data.js?v=6.0',
-  './js/engine.js?v=6.0',
-  './js/handwriting.js?v=6.0',
-  './js/app.js?v=6.0',
+  './css/style.css?v=7.0',
+  './js/data.js?v=7.0',
+  './js/pictographs.js?v=7.0',
+  './js/engine.js?v=7.0',
+  './js/handwriting.js?v=7.0',
+  './js/app.js?v=7.0',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './icons/icon-192.png',
@@ -29,7 +30,6 @@ self.addEventListener('activate', event => {
   );
 });
 
-// 點擊每日練習推播通知時，自動喚醒分頁並直接進入今日練習
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || './?action=daily';
@@ -48,7 +48,6 @@ self.addEventListener('notificationclick', event => {
   );
 });
 
-// Network-first for HTML/CSS/JS; Cache-first for immutable neural MP3 audio clips & icons
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const isImmutable = event.request.url.includes('/audio/') || event.request.url.includes('/icons/');

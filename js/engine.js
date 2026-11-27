@@ -1,8 +1,5 @@
 /**
- * engine.js — 記憶科學、真人感語音、每日練習通知與永續儲存引擎 (v6.0 Apple HIG Edition)
- * - 真人感日語神經網路語音 MP3 播放器（單音／單字／分段停頓連讀／整行連播）
- * - 三重每日練習通知系統（Web Notifications + Service Worker 推播 + 手機系統 .ics / Google 日曆每日鬧鐘 + App Badge）
- * - 即時本機自動儲存 (localStorage) ＋ Apple Continuity 斷點續學 ＋ KANA4 跨裝置同步碼
+ * engine.js — 認知科學記憶排程、真人語音、隨機閃卡、單字反記憶與每日通知引擎 (v7.0)
  */
 (function () {
   'use strict';
@@ -27,9 +24,9 @@
 
   function defaultState() {
     return {
-      version: 6,
-      cards: {},       // { [item.id]: { level, due, seen, ok, fail, last } }
-      doneLessons: [], // ['hb0', ...]
+      version: 7,
+      cards: {},
+      doneLessons: [],
       streak: 0,
       lastStudyDate: '',
       todayDate: todayStr(),
@@ -44,6 +41,9 @@
         speechSpeed: 'normal', // 'normal' | 'slow'
         fontStyle: 'gothic',   // 'gothic' | 'mincho'
         theme: 'light',        // 'light' | 'dark'
+        hideChartRomaji: false,
+        pictoOverlay: true,
+        homeMode: 'plan7',     // 'plan7' | 'lessons'
         reminderEnabled: false,
         reminderTime: '21:00'
       }
@@ -65,7 +65,7 @@
       const ok = localStorage.getItem(k) === '1';
       localStorage.removeItem(k);
       return ok;
-    } catch (e) {
+    } catch (_) {
       return false;
     }
   }
@@ -76,12 +76,9 @@
         const raw = localStorage.getItem(key);
         if (!raw) return;
         const parsed = JSON.parse(raw);
-        let src = null;
-        if (parsed && parsed.profiles && parsed.active && parsed.profiles[parsed.active]) {
-          src = parsed.profiles[parsed.active].data;
-        } else if (parsed && parsed.cards) {
-          src = parsed;
-        }
+        const src = (parsed && parsed.profiles && parsed.active && parsed.profiles[parsed.active])
+          ? parsed.profiles[parsed.active].data
+          : (parsed && parsed.cards ? parsed : null);
         if (src && src.cards) {
           Object.entries(src.cards).forEach(([id, c]) => {
             if (!target.cards[id] && window.KanaDB.BY_ID[id]) {
@@ -103,29 +100,7 @@
           if ((src.streak || 0) > target.streak) target.streak = src.streak;
         }
       });
-
-      const oldSrs = localStorage.getItem('kana-master-srs');
-      if (oldSrs) {
-        const cards = JSON.parse(oldSrs);
-        Object.values(cards).forEach(c => {
-          if (c && c.totalReviews > 0 && c.id) {
-            const item = window.KanaDB.BY_KANA[c.id];
-            if (item && !target.cards[item.id]) {
-              target.cards[item.id] = {
-                level: Math.min(MAX_LEVEL, Math.max(1, (c.mastery || 1) * 2)),
-                due: c.dueDate ? new Date(c.dueDate).getTime() : Date.now(),
-                seen: c.totalReviews || 1,
-                ok: c.correctCount || 0,
-                fail: Math.max(0, (c.totalReviews || 1) - (c.correctCount || 0)),
-                last: c.lastReviewed ? new Date(c.lastReviewed).getTime() : Date.now()
-              };
-            }
-          }
-        });
-      }
-    } catch (e) {
-      console.warn('Migration skipped:', e);
-    }
+    } catch (_) {}
   }
 
   function load() {
@@ -145,7 +120,7 @@
         migrateLegacyProgress(state);
         save(true);
       }
-    } catch (e) {
+    } catch (_) {
       state = defaultState();
     }
 
@@ -172,30 +147,18 @@
       if (!silent) {
         saveListeners.forEach(fn => { try { fn(state.lastSavedAt); } catch (_) {} });
       }
-    } catch (e) {
-      console.warn('Save failed:', e);
-    }
+    } catch (_) {}
   }
 
-  function onSave(fn) {
-    saveListeners.push(fn);
-  }
-
-  function onSpeechStage(fn) {
-    speechStageListeners.push(fn);
-  }
-
-  function onReminderDue(fn) {
-    reminderListeners.push(fn);
-  }
+  function onSave(fn) { saveListeners.push(fn); }
+  function onSpeechStage(fn) { speechStageListeners.push(fn); }
+  function onReminderDue(fn) { reminderListeners.push(fn); }
 
   function emitSpeechStage(stage, item) {
-    speechStageListeners.forEach(fn => {
-      try { fn(stage, item || null); } catch (_) {}
-    });
+    speechStageListeners.forEach(fn => { try { fn(stage, item || null); } catch (_) {} });
   }
 
-  // ==================== 桌面圖示紅點徽章 (PWA App Badging API) ====================
+  // ==================== 桌面圖示紅點徽章 ====================
   function syncAppBadge() {
     if (typeof navigator === 'undefined' || !('setAppBadge' in navigator)) return;
     try {
@@ -206,15 +169,14 @@
       });
       const goalRemaining = Math.max(0, (state.dailyGoal || 15) - (state.todayCount || 0));
       if (state.settings.reminderEnabled && (due > 0 || goalRemaining > 0)) {
-        const badgeCount = due > 0 ? due : 1;
-        navigator.setAppBadge(badgeCount).catch(() => {});
+        navigator.setAppBadge(due > 0 ? due : 1).catch(() => {});
       } else {
         navigator.clearAppBadge().catch(() => {});
       }
     } catch (_) {}
   }
 
-  // ==================== 每日練習通知引擎 (Web Push + SW + .ics + Google Calendar) ====================
+  // ==================== 每日練習通知系統 ====================
   function getNotificationSupport() {
     const hasWeb = typeof window !== 'undefined' && 'Notification' in window;
     const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
@@ -231,25 +193,24 @@
 
   function buildReminderPayload(isTest) {
     const stats = getOverviewStats();
-    const nextLesson = getNextRecommendedLesson();
+    const nextDay = getActiveSevenDayItem();
     if (isTest) {
       return {
-        title: '五十音 · 每日提醒設定成功',
-        body: `每天 ${state.settings.reminderTime} 將提醒你花 3 分鐘練習（目前進度：${nextLesson.title}）`,
+        title: '五十音 · 每日練習提醒已開啟',
+        body: `每天 ${state.settings.reminderTime} 將提醒你推進「${nextDay.badge}：${nextDay.title}」`,
         tag: 'kana-reminder-test'
       };
     }
     if (stats.dueCount > 0) {
       return {
         title: '五十音 · 3 分鐘黃金複習時間',
-        body: `有 ${stats.dueCount} 個假名到達最佳記憶點，現在花 2 分鐘複習記憶最牢固！`,
+        body: `有 ${stats.dueCount} 個假名到達最佳記憶點，用圖像諧音閃卡 2 分鐘鞏固！`,
         tag: 'kana-daily-' + todayStr()
       };
     }
-    const rem = Math.max(1, stats.dailyGoal - stats.todayCount);
     return {
-      title: '五十音 · 今日 3 分鐘微課程',
-      body: `還差 ${rem} 題完成今日目標，繼續推進「${nextLesson.title}」維持記憶手感！`,
+      title: `五十音 · ${nextDay.badge}`,
+      body: `今天花 3 分鐘完成「${nextDay.title}」，邊寫邊唸記憶最牢！`,
       tag: 'kana-daily-' + todayStr()
     };
   }
@@ -293,11 +254,8 @@
     }
 
     if (!isTest) {
-      reminderListeners.forEach(fn => {
-        try { fn({ ...payload, shownNative }); } catch (_) {}
-      });
+      reminderListeners.forEach(fn => { try { fn({ ...payload, shownNative }); } catch (_) {} });
     }
-
     return { shownNative, ...payload };
   }
 
@@ -316,13 +274,10 @@
       reminderExactTimeoutId = null;
     }
     if (!state.settings.reminderEnabled || typeof window === 'undefined') return;
-
     const { h, min } = parseTimeHM(state.settings.reminderTime);
     const now = new Date();
     const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 2, 0);
-    if (target.getTime() <= now.getTime()) {
-      target.setDate(target.getDate() + 1);
-    }
+    if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
     const waitMs = Math.min(24 * HOUR, Math.max(1000, target.getTime() - now.getTime()));
     reminderExactTimeoutId = setTimeout(() => {
       checkDailyReminderTick();
@@ -342,10 +297,7 @@
 
     const { h, min } = parseTimeHM(state.settings.reminderTime);
     const now = new Date();
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
-    const targetMinutes = h * 60 + min;
-
-    if (nowMinutes >= targetMinutes) {
+    if (now.getHours() * 60 + now.getMinutes() >= h * 60 + min) {
       state.lastNotifiedDate = t;
       save(true);
       sendPracticeNotification({ isTest: false });
@@ -356,7 +308,6 @@
     if (typeof window === 'undefined') return;
     if (reminderIntervalId) clearInterval(reminderIntervalId);
     scheduleNextExactTick();
-
     if (state.settings.reminderEnabled) {
       setTimeout(checkDailyReminderTick, 1200);
       reminderIntervalId = setInterval(checkDailyReminderTick, 30 * 1000);
@@ -375,24 +326,18 @@
   async function requestAndEnableReminder(timeStr) {
     if (timeStr) state.settings.reminderTime = timeStr;
     state.settings.reminderEnabled = true;
-
     let permission = 'unsupported';
     if (typeof window !== 'undefined' && 'Notification' in window) {
       try {
         permission = Notification.permission;
-        if (permission === 'default') {
-          permission = await Notification.requestPermission();
-        }
+        if (permission === 'default') permission = await Notification.requestPermission();
       } catch (_) {}
     }
-
-    // 若設定的時間在今天還沒到，允許今天稍後準時觸發
     const { h, min } = parseTimeHM(state.settings.reminderTime);
     const now = new Date();
     if (now.getHours() * 60 + now.getMinutes() < h * 60 + min && state.lastNotifiedDate === todayStr()) {
       state.lastNotifiedDate = '';
     }
-
     save(false);
     startReminderScheduler();
     return { permission, time: state.settings.reminderTime };
@@ -409,15 +354,10 @@
     const { h, min } = parseTimeHM(timeStr);
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0);
-    if (start.getTime() <= now.getTime()) {
-      start.setDate(start.getDate() + 1);
-    }
+    if (start.getTime() <= now.getTime()) start.setDate(start.getDate() + 1);
     const pad2 = n => String(n).padStart(2, '0');
-    const fmtLocal = d =>
-      `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
-    const fmtUTC = d =>
-      `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`;
-
+    const fmtLocal = d => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
+    const fmtUTC = d => `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`;
     const end = new Date(start.getTime() + 5 * MIN);
     const cleanUrl = appUrl || 'https://ellencheng503.github.io/kana-keiko/?action=daily';
 
@@ -433,8 +373,8 @@
       `DTSTART:${fmtLocal(start)}`,
       `DTEND:${fmtLocal(end)}`,
       'RRULE:FREQ=DAILY',
-      'SUMMARY:🇯🇵 五十音 · 每日 3 分鐘科學練習',
-      `DESCRIPTION:點開連結立即開始今日 3 分鐘五十音微課程與複習：\\n${cleanUrl}`,
+      'SUMMARY:🇯🇵 五十音 · 每日 3 分鐘圖像諧音練習',
+      `DESCRIPTION:點開連結立即開始今日 3 分鐘五十音圖像記憶與單字反記憶練習：\\n${cleanUrl}`,
       `URL:${cleanUrl}`,
       'BEGIN:VALARM',
       'TRIGGER:-PT0M',
@@ -466,32 +406,24 @@
     if (start.getTime() <= now.getTime()) start.setDate(start.getDate() + 1);
     const end = new Date(start.getTime() + 5 * MIN);
     const pad2 = n => String(n).padStart(2, '0');
-    const fmtUTC = d =>
-      `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}00Z`;
-
+    const fmtUTC = d => `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}00Z`;
     const cleanUrl = appUrl || 'https://ellencheng503.github.io/kana-keiko/?action=daily';
     const params = new URLSearchParams({
       action: 'TEMPLATE',
-      text: '🇯🇵 五十音 · 每日 3 分鐘科學練習',
+      text: '🇯🇵 五十音 · 每日 3 分鐘圖像諧音練習',
       dates: `${fmtUTC(start)}/${fmtUTC(end)}`,
-      details: `點開連結開始今日 3 分鐘五十音微課程與艾賓浩斯複習：\n${cleanUrl}`,
+      details: `點開連結開始今日 3 分鐘五十音圖像記憶與單字反記憶：\n${cleanUrl}`,
       recur: 'RRULE:FREQ=DAILY'
     });
     return `https://calendar.google.com/calendar/render?${params.toString()}`;
   }
 
-  // ==================== 斷點續學快照 (Apple Continuity) ====================
+  // ==================== Continuity 快照 ====================
   function saveContinuitySession(snapshot) {
     if (!storageAvailable) return;
     try {
-      if (!snapshot) {
-        localStorage.removeItem(SESSION_KEY);
-      } else {
-        localStorage.setItem(SESSION_KEY, JSON.stringify({
-          ...snapshot,
-          savedAt: Date.now()
-        }));
-      }
+      if (!snapshot) localStorage.removeItem(SESSION_KEY);
+      else localStorage.setItem(SESSION_KEY, JSON.stringify({ ...snapshot, savedAt: Date.now() }));
     } catch (_) {}
   }
 
@@ -516,7 +448,7 @@
     try { localStorage.removeItem(SESSION_KEY); } catch (_) {}
   }
 
-  // ==================== 學習行為與 SRS 排程 ====================
+  // ==================== SRS 排程與王可樂 7 天進度計算 ====================
   function touchStudyActivity(incrementCount = 1) {
     const t = todayStr();
     if (state.todayDate !== t) {
@@ -524,27 +456,15 @@
       state.todayCount = 0;
     }
     state.todayCount += incrementCount;
-
     if (state.lastStudyDate !== t) {
-      if (state.lastStudyDate === yesterdayStr()) {
-        state.streak += 1;
-      } else {
-        state.streak = 1;
-      }
+      state.streak = (state.lastStudyDate === yesterdayStr()) ? state.streak + 1 : 1;
       state.lastStudyDate = t;
     }
   }
 
   function markIntroduced(itemId) {
     if (!state.cards[itemId]) {
-      state.cards[itemId] = {
-        level: 1,
-        due: Date.now() + INTERVALS[1],
-        seen: 0,
-        ok: 0,
-        fail: 0,
-        last: Date.now()
-      };
+      state.cards[itemId] = { level: 1, due: Date.now() + INTERVALS[1], seen: 0, ok: 0, fail: 0, last: Date.now() };
       touchStudyActivity(0);
       save(false);
     }
@@ -553,9 +473,7 @@
   function recordAnswer(itemId, isCorrect) {
     const now = Date.now();
     let c = state.cards[itemId];
-    if (!c) {
-      c = state.cards[itemId] = { level: 1, due: now, seen: 0, ok: 0, fail: 0, last: now };
-    }
+    if (!c) c = state.cards[itemId] = { level: 1, due: now, seen: 0, ok: 0, fail: 0, last: now };
     c.seen += 1;
     c.last = now;
     if (isCorrect) {
@@ -580,9 +498,7 @@
     save(false);
   }
 
-  function getCard(itemId) {
-    return state.cards[itemId] || null;
-  }
+  function getCard(itemId) { return state.cards[itemId] || null; }
 
   function getWeaknessScore(item) {
     const c = state.cards[item.id];
@@ -591,6 +507,27 @@
     const overdueDays = c.due <= Date.now() ? Math.min(7, (Date.now() - c.due) / DAY + 1) : 0;
     const unmastered = MAX_LEVEL - c.level;
     return errRate * 10 + unmastered * 1.6 + overdueDays * 1.4 + (c.fail >= 2 ? 2.5 : 0);
+  }
+
+  function getSevenDayStatus() {
+    return window.KanaDB.SEVEN_DAY_PLAN.map(d => {
+      if (d.specialMode === 'day5-blitz') {
+        const isDone = state.doneLessons.includes('day5-blitz');
+        return { ...d, isDone, doneSub: isDone ? 1 : 0, totalSub: 1 };
+      }
+      const doneSub = d.lessonIds.filter(lid => state.doneLessons.includes(lid)).length;
+      return {
+        ...d,
+        isDone: doneSub === d.lessonIds.length,
+        doneSub,
+        totalSub: d.lessonIds.length
+      };
+    });
+  }
+
+  function getActiveSevenDayItem() {
+    const list = getSevenDayStatus();
+    return list.find(d => !d.isDone) || list[0];
   }
 
   function getOverviewStats() {
@@ -616,9 +553,7 @@
       .map(it => ({ item: it, score: getWeaknessScore(it), card: state.cards[it.id] }))
       .sort((a, b) => b.score - a.score);
 
-    const hiraBaseTotal = 46;
     const hiraBaseLearned = window.KanaDB.ITEMS.filter(it => it.script === 'h' && it.set === 'base' && state.cards[it.id]).length;
-    const kataBaseTotal = 46;
     const kataBaseLearned = window.KanaDB.ITEMS.filter(it => it.script === 'k' && it.set === 'base' && state.cards[it.id]).length;
 
     return {
@@ -633,12 +568,12 @@
       streak: state.streak,
       todayCount: state.todayCount,
       dailyGoal: state.dailyGoal,
-      doneLessonsCount: state.doneLessons.length,
+      doneLessonsCount: state.doneLessons.filter(id => !!window.KanaDB.LESSON_BY_ID[id]).length,
       totalLessonsCount: window.KanaDB.ALL_LESSONS.length,
       hiraBaseLearned,
-      hiraBaseTotal,
+      hiraBaseTotal: 46,
       kataBaseLearned,
-      kataBaseTotal,
+      kataBaseTotal: 46,
       weakItems,
       lastSavedAt: state.lastSavedAt
     };
@@ -688,7 +623,6 @@
       it => it.script === target.script && it.set === target.set
     );
     shuffle(fallback).forEach(tryAdd);
-
     return picked;
   }
 
@@ -699,26 +633,24 @@
     if (type === 'word-fill' && item.word && item.word[0]) {
       wordMasked = item.word[0].replace(item.kana, '＿');
     }
-    return {
-      item,
-      type,
-      choices,
-      wordMasked,
-      retried: false
-    };
+    return { item, type, choices, wordMasked, retried: false };
   }
 
+  /**
+   * 科學化提取測驗組卷（降低純羅馬字依賴，優先強化「聽音辨字」＋「單字填空反記憶」＋「平片假名對應」）
+   */
   function buildQuizDeck(targetItems, mode = 'lesson') {
     const questions = [];
     const pool = targetItems.slice();
 
     if (mode === 'lesson') {
-      const round1 = shuffle(pool).map((item, idx) =>
-        makeQuestion(item, idx % 2 === 0 ? 'kana-to-romaji' : 'audio-to-kana', pool)
-      );
-      const round2 = shuffle(pool).map(item => {
+      // 第一輪：聽真人發音直接選假名（建立聲音→字形反射，不經羅馬字翻譯！）
+      const round1 = shuffle(pool).map((item) => makeQuestion(item, 'audio-to-kana', pool));
+      // 第二輪：真實單字缺字反記憶（無單字時搭配平片對應或發音辨識）
+      const round2 = shuffle(pool).map((item, idx) => {
         const hasWord = item.word && item.word[0] && item.word[0].includes(item.kana) && item.word[0].length > 1;
-        return makeQuestion(item, hasWord ? 'word-fill' : 'romaji-to-kana', pool);
+        if (hasWord) return makeQuestion(item, 'word-fill', pool);
+        return makeQuestion(item, idx % 2 === 0 ? 'kana-to-romaji' : 'pair-match', pool);
       });
       questions.push(...round1, ...round2);
       if (questions.length > 2 && questions[round1.length - 1].item.id === questions[round1.length].item.id) {
@@ -727,17 +659,65 @@
       }
     } else if (mode === 'confusable') {
       shuffle(pool).slice(0, 14).forEach((item, idx) => {
-        questions.push(makeQuestion(item, idx % 2 === 0 ? 'romaji-to-kana' : 'kana-to-romaji', pool));
+        questions.push(makeQuestion(item, idx % 2 === 0 ? 'audio-to-kana' : 'kana-to-romaji', pool));
       });
     } else {
       pool.forEach((item, idx) => {
         const hasWord = item.word && item.word[0] && item.word[0].includes(item.kana) && item.word[0].length > 1;
-        const types = ['kana-to-romaji', 'romaji-to-kana', 'audio-to-kana'];
-        if (hasWord) types.push('word-fill');
+        const types = ['audio-to-kana', 'kana-to-romaji', 'pair-match'];
+        if (hasWord) types.unshift('word-fill');
         questions.push(makeQuestion(item, types[idx % types.length], pool));
       });
     }
     return questions;
+  }
+
+  /**
+   * 建構「無羅馬字真實單字／日本菜單反記憶挑戰」題組
+   */
+  function buildWordReverseDeck(filterMode = 'all', maxCount = 10) {
+    const allWords = window.KanaDB.WORD_DRILL_POOL || [];
+    let candidates = allWords;
+    if (filterMode === 'menu') {
+      candidates = allWords.filter(w => w.isMenu);
+    } else if (typeof filterMode === 'number') {
+      candidates = allWords.filter(w => w.day === filterMode);
+    } else {
+      // 優先挑選符合目前進度的單字
+      const activeDay = getActiveSevenDayItem().day;
+      const unlocked = allWords.filter(w => w.day <= Math.max(2, activeDay));
+      candidates = unlocked.length >= 6 ? unlocked : allWords.slice(0, 12);
+    }
+
+    const picked = shuffle(candidates).slice(0, maxCount);
+    return picked.map(target => {
+      const others = shuffle(allWords.filter(w => w.zh !== target.zh && w.jp !== target.jp)).slice(0, 3);
+      const choices = shuffle([target, ...others]);
+      return { target, choices };
+    });
+  }
+
+  /**
+   * 建構「打散順序隨機閃卡池」（破除只會照 あいうえお 順序背誦的盲點）
+   */
+  function getRandomFlashcardPool(poolMode = 'learned-or-day1', count = 15) {
+    if (poolMode === 'hira-all') {
+      return shuffle(window.KanaDB.ITEMS.filter(it => it.script === 'h' && it.set === 'base')).slice(0, count);
+    }
+    if (poolMode === 'kata-all') {
+      return shuffle(window.KanaDB.ITEMS.filter(it => it.script === 'k' && it.set === 'base')).slice(0, count);
+    }
+    if (poolMode === 'confuse') {
+      return shuffle(window.KanaDB.ITEMS.filter(it => it.confusables.length > 0 && it.set === 'base')).slice(0, count);
+    }
+    const learned = window.KanaDB.ITEMS.filter(it => !!state.cards[it.id]);
+    if (learned.length >= 5) {
+      return shuffle(learned).slice(0, count);
+    }
+    // 新手尚未累積字卡時，自動抽取 Day 1 (あ行＋か行) 10 字打散練習
+    const day1Ids = ['hb0', 'hb1'];
+    const day1Chars = day1Ids.flatMap(id => (window.KanaDB.LESSON_BY_ID[id] ? window.KanaDB.LESSON_BY_ID[id].chars : []));
+    return shuffle(day1Chars);
   }
 
   function getSmartReviewItems(maxCount = 12) {
@@ -763,7 +743,7 @@
     return shuffle(out);
   }
 
-  // ==================== 真人感神經網路日語語音引擎 (Studio Neural MP3 + 自然停頓 + 整行連播) ====================
+  // ==================== 真人感神經網路日語語音引擎 ====================
   const AUDIO_CACHE = new Map();
   let currentSpeechToken = 0;
   let activeAudioEl = null;
@@ -783,27 +763,17 @@
         null;
     };
     scan();
-    if (window.speechSynthesis.onvoiceschanged !== undefined) {
-      window.speechSynthesis.onvoiceschanged = scan;
-    }
+    if (window.speechSynthesis.onvoiceschanged !== undefined) window.speechSynthesis.onvoiceschanged = scan;
     setTimeout(scan, 400);
     setTimeout(scan, 1500);
   }
 
-  function getPlaybackSpeed() {
-    return state.settings.speechSpeed === 'slow' ? 0.78 : 0.96;
-  }
-
-  function getInterWordPauseMs() {
-    return state.settings.speechSpeed === 'slow' ? 1050 : 750;
-  }
+  function getPlaybackSpeed() { return state.settings.speechSpeed === 'slow' ? 0.78 : 0.96; }
+  function getInterWordPauseMs() { return state.settings.speechSpeed === 'slow' ? 1050 : 750; }
 
   function stopSpeech() {
     currentSpeechToken += 1;
-    if (pauseTimerId) {
-      clearTimeout(pauseTimerId);
-      pauseTimerId = null;
-    }
+    if (pauseTimerId) { clearTimeout(pauseTimerId); pauseTimerId = null; }
     if (activeAudioEl) {
       try {
         activeAudioEl.onended = null;
@@ -825,10 +795,7 @@
     const a = new Audio();
     a.preload = 'auto';
     a.src = url;
-    if (AUDIO_CACHE.size > 90) {
-      const firstKey = AUDIO_CACHE.keys().next().value;
-      AUDIO_CACHE.delete(firstKey);
-    }
+    if (AUDIO_CACHE.size > 90) AUDIO_CACHE.delete(AUDIO_CACHE.keys().next().value);
     AUDIO_CACHE.set(url, a);
     return a;
   }
@@ -839,6 +806,7 @@
       if (!it) return;
       if (it.kanaAudio) preloadAudioUrl(it.kanaAudio);
       if (it.wordAudio) preloadAudioUrl(it.wordAudio);
+      if (it.audio) preloadAudioUrl(it.audio);
     });
   }
 
@@ -850,10 +818,7 @@
       }
       try {
         const audio = preloadAudioUrl(url);
-        if (!audio) {
-          resolve(false);
-          return;
-        }
+        if (!audio) { resolve(false); return; }
         audio.pause();
         audio.currentTime = 0;
         const speed = getPlaybackSpeed();
@@ -872,14 +837,10 @@
           if (activeAudioEl === audio) activeAudioEl = null;
           resolve(ok);
         };
-
         audio.onended = () => done(true);
         audio.onerror = () => done(false);
-
         const playPromise = audio.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => done(false));
-        }
+        if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => done(false));
       } catch (_) {
         resolve(false);
       }
@@ -910,10 +871,7 @@
 
   function waitPause(ms, token) {
     return new Promise((resolve) => {
-      if (token !== currentSpeechToken) {
-        resolve(false);
-        return;
-      }
+      if (token !== currentSpeechToken) { resolve(false); return; }
       pauseTimerId = setTimeout(() => {
         pauseTimerId = null;
         resolve(token === currentSpeechToken);
@@ -927,9 +885,7 @@
     const token = currentSpeechToken;
     emitSpeechStage('kana', item);
     const ok = await playMp3Once(item.kanaAudio, token);
-    if (!ok && token === currentSpeechToken) {
-      await fallbackBrowserSpeakOne(item.kana, token);
-    }
+    if (!ok && token === currentSpeechToken) await fallbackBrowserSpeakOne(item.kana, token);
     if (token === currentSpeechToken) emitSpeechStage(null, null);
   }
 
@@ -939,9 +895,7 @@
     const token = currentSpeechToken;
     emitSpeechStage('word', item);
     const ok = await playMp3Once(item.wordAudio, token);
-    if (!ok && token === currentSpeechToken) {
-      await fallbackBrowserSpeakOne(item.word[0], token);
-    }
+    if (!ok && token === currentSpeechToken) await fallbackBrowserSpeakOne(item.word[0], token);
     if (token === currentSpeechToken) emitSpeechStage(null, null);
   }
 
@@ -951,9 +905,7 @@
     const token = currentSpeechToken;
     const wordUrl = window.KanaDB && window.KanaDB.getWordAudioUrl ? window.KanaDB.getWordAudioUrl(text) : null;
     const ok = await playMp3Once(wordUrl, token);
-    if (!ok && token === currentSpeechToken) {
-      await fallbackBrowserSpeakOne(text, token);
-    }
+    if (!ok && token === currentSpeechToken) await fallbackBrowserSpeakOne(text, token);
   }
 
   async function speakItem(item, withWord = true) {
@@ -963,9 +915,7 @@
 
     emitSpeechStage('kana', item);
     const okKana = await playMp3Once(item.kanaAudio, token);
-    if (!okKana && token === currentSpeechToken) {
-      await fallbackBrowserSpeakOne(item.kana, token);
-    }
+    if (!okKana && token === currentSpeechToken) await fallbackBrowserSpeakOne(item.kana, token);
     if (token !== currentSpeechToken) return;
 
     const shouldSpeakWord = withWord && item.word && item.word[0] && item.kana !== 'を' && item.kana !== 'ヲ';
@@ -980,9 +930,7 @@
 
     emitSpeechStage('word', item);
     const okWord = await playMp3Once(item.wordAudio, token);
-    if (!okWord && token === currentSpeechToken) {
-      await fallbackBrowserSpeakOne(item.word[0], token);
-    }
+    if (!okWord && token === currentSpeechToken) await fallbackBrowserSpeakOne(item.word[0], token);
     if (token === currentSpeechToken) emitSpeechStage(null, null);
   }
 
@@ -998,9 +946,7 @@
       if (onStep) { try { onStep(it, i); } catch (_) {} }
       emitSpeechStage('kana', it);
       const ok = await playMp3Once(it.kanaAudio, token);
-      if (!ok && token === currentSpeechToken) {
-        await fallbackBrowserSpeakOne(it.kana, token);
-      }
+      if (!ok && token === currentSpeechToken) await fallbackBrowserSpeakOne(it.kana, token);
       if (token !== currentSpeechToken) break;
       if (i < items.length - 1) {
         const cont = await waitPause(state.settings.speechSpeed === 'slow' ? 420 : 260, token);
@@ -1013,7 +959,6 @@
     }
   }
 
-  // ==================== Apple 溫潤聲學回饋 ====================
   let audioCtx = null;
   function playTone(type) {
     if (!state.settings.soundFx || typeof window === 'undefined') return;
@@ -1022,7 +967,6 @@
       if (!Ctx) return;
       if (!audioCtx) audioCtx = new Ctx();
       if (audioCtx.state === 'suspended') audioCtx.resume();
-
       const now = audioCtx.currentTime;
       if (type === 'correct') {
         [587.33, 880.0].forEach((freq, i) => {
@@ -1065,20 +1009,12 @@
           osc.stop(now + i * 0.075 + 0.36);
         });
       }
-      if (navigator.vibrate) {
-        navigator.vibrate(type === 'wrong' ? [18, 25, 18] : 8);
-      }
+      if (navigator.vibrate) navigator.vibrate(type === 'wrong' ? [18, 25, 18] : 8);
     } catch (_) {}
   }
 
-  // ==================== 跨裝置同步碼 ＋ JSON 備份 ====================
   function generateSyncCode() {
-    const compact = {
-      d: state.doneLessons,
-      s: state.streak,
-      l: state.lastStudyDate,
-      c: {}
-    };
+    const compact = { d: state.doneLessons, s: state.streak, l: state.lastStudyDate, c: {} };
     Object.entries(state.cards).forEach(([id, v]) => {
       compact.c[id] = [v.level, Math.round((v.due - Date.now()) / MIN), v.seen, v.ok, v.fail];
     });
@@ -1184,10 +1120,14 @@
     markLessonComplete,
     getCard,
     getWeaknessScore,
+    getSevenDayStatus,
+    getActiveSevenDayItem,
     getOverviewStats,
     getNextRecommendedLesson,
     getSmartDistractors,
     buildQuizDeck,
+    buildWordReverseDeck,
+    getRandomFlashcardPool,
     getSmartReviewItems,
     stopSpeech,
     preloadLessonAudio,
